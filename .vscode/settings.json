@@ -1,0 +1,35 @@
+{
+  "rust-analyzer.showUnlinkedFileNotification": false,
+  "cSpell.words": [
+    "appender",
+    "cdir",
+    "chrono",
+    "codingame",
+    "Deque",
+    "egcd",
+    "fract",
+    "Hasher",
+    "imec",
+    "itertools",
+    "mcts",
+    "mylib",
+    "ndir",
+    "nesw",
+    "PWTTT",
+    "repr",
+    "rustc",
+    "serde"
+  ],
+  // windows
+  "[windows]": {
+    "rust-analyzer.server.path": "C:\\Users\\User\\.cargo\\bin\\rust-analyzer.exe"
+  },
+  "rust-analyzer.server.path": "/home/marc/.rustup/toolchains/1.90.0-x86_64-unknown-linux-gnu/bin/rust-analyzer",
+  "rust-analyzer.rustc.overrideCommand": ["rustup", "run", "1.90.0", "rustc"],
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "editor.formatOnSave": true,
+  "[rust]": {
+    "editor.defaultFormatter": "rust-lang.rust-analyzer",
+    "editor.formatOnSave": true
+  }
+}

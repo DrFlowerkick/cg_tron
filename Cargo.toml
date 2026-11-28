@@ -1,0 +1,10 @@
+[package]
+name = "cg_tron"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+
+[dependencies]
+#my_lib = { git = "https://github.com/DrFlowerkick/mylib" }
+# cg-fusion requires at current state local path
+my_lib = { path = "../../mylib" }
