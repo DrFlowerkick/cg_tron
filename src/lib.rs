@@ -7,7 +7,7 @@ use my_lib::{
     my_mcts::{GamePlayer, MCTSGame, SimulationScore},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct TronPlayerList {
     max_index: usize,
     ids: [Option<u8>; 4],
@@ -32,11 +32,11 @@ impl TronPlayerList {
         self.ids[player.0] = None;
     }
     pub fn get_is_free_mask(&self) -> u8 {
-        self.ids.into_iter().filter_map(|id| id).sum()
+        self.ids.into_iter().flatten().sum()
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy, Default)]
 pub struct TronPlayer(usize);
 
 impl TronPlayer {
@@ -73,7 +73,7 @@ impl TronPlayer {
 
 impl GamePlayer for TronPlayer {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct TronOutcome {
     num_players: u8,
     remaining_players: u8,
@@ -149,7 +149,7 @@ impl InputPositions {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct TronState {
     player_list: TronPlayerList,
     mask: u8,
@@ -180,8 +180,8 @@ impl TronState {
             .tails
             .into_iter()
             .take(num_players)
-            .filter_map(|t| t)
-            .zip(player_positions.heads.into_iter().filter_map(|h| h))
+            .flatten()
+            .zip(player_positions.heads.into_iter().flatten())
             .enumerate()
         {
             let id = player_list.get_id(TronPlayer(index)).unwrap();

@@ -11,6 +11,7 @@
     "Hasher",
     "imec",
     "itertools",
+    "lightcycle",
     "mcts",
     "mylib",
     "ndir",

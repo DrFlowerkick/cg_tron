@@ -1,3 +1,175 @@
+use my_lib::my_compass::Compass;
+use my_lib::my_mcts::{
+    BaseConfig, DefaultSimulationPolicy, DynamicC, HybridWithScoreCache, MCTSAlgo, MCTSGame,
+    MCTSTree, MostVisitedAndMaxMean, NoHeuristic, NoSolver, PlainMCTS, PlainTTHashMap, PlainTree,
+    ProgressiveWidening,
+};
+
+use std::io;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use cg_tron::{InputPositions, TronMCTSGame, TronPlayer, TronScore, TronState};
+
+macro_rules! parse_input {
+    ($x:expr, $t:ident) => {
+        $x.trim().parse::<$t>().unwrap()
+    };
+}
+
 fn main() {
-    println!("Hello, world!");
+    let mut start = Instant::now();
+    let time_out_first_turn = Duration::from_millis(90);
+    let time_out_successive_turns = Duration::from_millis(90);
+    let time_out_codingame_input = Duration::from_millis(60_000);
+
+    // start parallel thread for input of codingame
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        loop {
+            let mut input_line = String::new();
+            io::stdin().read_line(&mut input_line).unwrap();
+            let inputs = input_line.split(" ").collect::<Vec<_>>();
+            let n = parse_input!(inputs[0], usize); // total number of players (2 to 4).
+            let p = parse_input!(inputs[1], usize); // your player number (0 to 3).
+            let mut player_positions = InputPositions::default();
+            for i in 0..n {
+                let mut input_line = String::new();
+                io::stdin().read_line(&mut input_line).unwrap();
+                let inputs = input_line.split(" ").collect::<Vec<_>>();
+                let x0 = parse_input!(inputs[0], i32); // tail X coordinate of lightcycle (or -1)
+                let y0 = parse_input!(inputs[1], i32); // tail Y coordinate of lightcycle (or -1)
+                player_positions.set_tail(i, x0, y0);
+                let x1 = parse_input!(inputs[2], i32); // head X coordinate of lightcycle (or -1)
+                let y1 = parse_input!(inputs[3], i32); // head Y coordinate of lightcycle (or -1)
+                player_positions.set_tail(i, x1, y1);
+            }
+            // send input
+            if tx.send((n, p, player_positions, Instant::now())).is_err() {
+                break;
+            }
+        }
+    });
+
+    // prepare mcts
+    let expected_num_nodes = 400_000;
+    type TronMCTS = PlainMCTS<
+        TronMCTSGame,
+        NoHeuristic,
+        BaseConfig<TronPlayer>,
+        DynamicC,
+        ProgressiveWidening<TronMCTSGame, BaseConfig<TronPlayer>>,
+        DefaultSimulationPolicy,
+        TronScore,
+        MostVisitedAndMaxMean,
+        NoSolver,
+    >;
+    type TronTree = PlainTree<
+        TronMCTSGame,
+        NoHeuristic,
+        TronMCTS,
+        HybridWithScoreCache,
+        PlainTTHashMap<TronState>,
+    >;
+    let mcts_tron = TronMCTS::new(BaseConfig::default(), NoHeuristic {});
+    let mut mcts_tron_tree = TronTree::new(expected_num_nodes);
+
+    let mut game_data = TronState::default();
+
+    // init variables
+    let mut turn_counter = 0;
+    let mut first_turn = true;
+    let mut time_out = time_out_first_turn;
+    let mut instant_input_received = Instant::now();
+    let mut input_received = false;
+    let mut number_of_iterations = 0;
+
+    loop {
+        match rx.try_recv() {
+            Ok((num_players, my_index, player_positions, iir)) => {
+                // codingame input received: opponent move or initial input
+                let time_elapsed = start.elapsed();
+                if first_turn {
+                    assert_eq!(
+                        turn_counter, 0,
+                        "Should have reset first_turn flag before receiving second input."
+                    );
+                    eprintln!("time of initial input: {:?}", time_elapsed);
+                    game_data = TronState::new(num_players, my_index, player_positions);
+                    mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 4);
+                } else {
+                    // successive turn
+                    eprintln!("time elapsed other players: {:?}", time_elapsed);
+                    turn_counter += 1;
+                    game_data.update_state(my_index, player_positions);
+                    // set root to opponent move
+                    if !mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 4) {
+                        eprintln!("Reset root after opponent move in turn {}.", turn_counter);
+                    }
+                }
+                input_received = true;
+                instant_input_received = iir;
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                if first_turn && !input_received {
+                    // wait for first input!
+                    continue;
+                }
+                // no new input received
+                let time_elapsed_since_start = start.elapsed();
+                if time_elapsed_since_start > time_out_codingame_input {
+                    panic!("Timeout while waiting for codingame input");
+                }
+                // expand mcts tree until new input is received and
+                // time_out after received input is reached
+                mcts_tron.iterate(&mut mcts_tron_tree, turn_counter);
+                number_of_iterations += 1;
+                // select move after given time_out
+                if input_received && instant_input_received.elapsed() > time_out {
+                    turn_counter += 1;
+                    // select my move and send it to codingame
+                    let (selected_move, win_probability) =
+                        mcts_tron.select_move(&mut mcts_tron_tree);
+                    game_data = TronMCTSGame::apply_move(&game_data, selected_move);
+                    // send output to codingame engine
+                    println!(
+                        "{}",
+                        match selected_move {
+                            Compass::N => "UP",
+                            Compass::E => "RIGHT",
+                            Compass::S => "DOWN",
+                            Compass::W => "LEFT",
+                            _ => panic!("unexpected move"),
+                        }
+                    );
+
+                    // set root to my move; we expect to always find root, since we selected move from existing nodes
+                    assert!(mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 1));
+                    eprintln!(
+                        "time from my perspective: {:?}\n\
+                         total time of iterations: {:?}\n\
+                         win probability: {}\n\
+                         Iterations of turn {}: {}\n\
+                         Size of tree: {}",
+                        instant_input_received.elapsed(),
+                        start.elapsed(),
+                        win_probability,
+                        turn_counter,
+                        number_of_iterations,
+                        mcts_tron_tree.get_tree_size()
+                    );
+                    // reset variables and timer
+                    number_of_iterations = 0;
+                    time_out = time_out_successive_turns;
+                    first_turn = false;
+                    input_received = false;
+                    start = Instant::now();
+                }
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                panic!("Codingame input thread disconnected");
+            }
+        }
+    }
 }
