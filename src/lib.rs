@@ -212,7 +212,6 @@ impl TronState {
                     self.heads[player.0] = head;
                     self.map.set(head, id);
                 } else {
-                    // player is dead!
                     self.outcome.set_rank(player.0);
                     self.player_list.set_dead(player);
                 }

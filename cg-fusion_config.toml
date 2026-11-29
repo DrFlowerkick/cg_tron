@@ -1,0 +1,185 @@
+# impl config file in TOML format to configure impl items of specific impl blocks to
+# include in or exclude from challenge.
+# file structure:
+# [impl_items]
+# include = [include_item_1, include_item_2]
+# exclude = [exclude_item_1, exclude_item_2]
+# [impl_blocks]
+# include = [include_impl_block_1, include_impl_block_2]
+# exclude = [exclude_impl_block_1, exclude_impl_block_2]
+#
+# If in conflict with other impl options (item or block), the 'include' option always wins.
+#
+# --- impl items of impl blocks ---
+# impl items are identified by their plain name, e.g.
+# fn my_function() --> my_function
+# const MY_CONST --> MY_CONST
+# If the name of the impl item is ambiguous (e.g. push(), next(), etc.), add the fully
+# qualified name of the impl block containing the impl item. Use the following naming
+# schema:
+# impl_item_name@fully_qualified_name_of_impl_block
+#
+# A fully qualified name of an impl block consists of up to four components:
+# 1. impl with lifetime and type parameters if applicable, e.g. impl<'a, T: Display>
+# 2. if impl with a trait, than path to trait with lifetime and type parameters if applicable and 'for' keyword, e.g.
+#    convert::From<&str> for
+# 3. path to user defined type with lifetime and type parameters if applicable referenced by impl
+#    block, e.g. map::TwoDim<X, Y>
+# 4. if impl has a where clause, than where clause for type parameters, e.g. where D: Display
+#
+# Specify the components without any whitespace with the exception of one space between trait and
+# 'for' keyword. The components are separated each by one space.
+# Example 1: impl<constX:usize,constY:usize> map::TwoDim<X,Y>
+# Example 2: impl<'a> From<&'astr> for FooType<'a>
+# Example 3: impl<D> MyPrint for MyType<D> whereD:Display
+#
+# Usage of wildcard '*' for impl item name is possible, but requires a fully qualified name of an
+# impl block, e.g.: *@impl StructFoo
+# This will include all impl items of the corresponding impl block(s)
+#
+# --- impl block ---
+# cg-fusion uses a simple approach to identify required items of src code, which is in most cases not
+# capable of identifying dependencies on traits like Display or From. To include these traits in the
+# fusion of challenge, add all required impl blocks by their fully qualified name (see above) to the
+# configuration. If an impl block with a trait is included, than all items of the impl block will be
+# required by fusion of challenge.
+# If you configure an impl block without a trait, the impl items of this block will be added to the
+# impl user dialog. If you want to avoid this dialog, add the required impl items with the above impl
+# item include options to the configuration. In this case you do not need to add the corresponding
+# impl block to the configuration, because every impl block, which contains required items, will be
+# pulled into the fusion automatically.
+[impl_items]
+include = [
+    "NE",
+    "NW",
+    "SE",
+    "SW",
+    "allowed_children@impl<G,Config> ProgressiveWidening<G,Config> whereG:MCTSGame,Config:MCTSConfig<G::Player>,",
+    "clockwise",
+    "counterclockwise",
+    "get@impl<T:Copy+Clone+Default,constX:usize,constY:usize> MyMap2D<T,X,Y>",
+    "get_mut_parent_and_mut_children",
+    "get_parent_accumulated_value",
+    "get_parent_id",
+    "get_parent_visits",
+    "get_win_probability",
+    "inner_link_child",
+    "inner_update_solver",
+    "into_iter@impl<G,H,A,T> BfsWalker<G,H,A,T> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,T:MCTSTree<G,H,A>,T::NodeID:std::hash::Hash,",
+    "is_center",
+    "is_free",
+    "is_ordinal",
+    "iter_neighbors@impl TronState",
+    "iter_neighbors@impl<constX:usize,constY:usize> MapPoint<X,Y>",
+    "neighbor",
+    "new@impl<G,H,A,T> BfsWalker<G,H,A,T> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,T:MCTSTree<G,H,A>,T::NodeID:std::hash::Hash,",
+    "new@impl<G,H,A,USP,TT> PlainTree<G,H,A,USP,TT> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,USP:UCTStatsPolicy<G,H,A>,TT:TranspositionTable<G::State,usize>,",
+    "new@impl<G,H,MC,UP,EP,SP,SS,MP,SO> PlainMCTS<G,H,MC,UP,EP,SP,SS,MP,SO> whereG:MCTSGame,H:Heuristic<G,SS>,MC:MCTSConfig<G::Player>,UP:UCTPolicy<G,MC>,EP:ExpansionPolicy<G,SS,H,MC>,SP:SimulationPolicy<G,SS,H,MC>,SS:SimulationScore<G>,MP:SelectMovePolicy<G>,SO:SolverPolicy<G>,",
+    "new@impl<T:Copy+Clone+Default,constX:usize,constY:usize> MyMap2D<T,X,Y>",
+    "new@impl<constX:usize,constY:usize> MapPoint<X,Y>",
+    "next@impl<G,H,A,T> BfsWalker<G,H,A,T> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,T:MCTSTree<G,H,A>,T::NodeID:std::hash::Hash,",
+    "next_player@impl TronPlayer",
+    "set@impl<T:Copy+Clone+Default,constX:usize,constY:usize> MyMap2D<T,X,Y>",
+    "set_dead",
+    "set_head",
+    "set_rank",
+    "set_tail",
+    "update_state",
+    "x",
+    "y"
+]
+exclude = [
+    "get_mut@impl<T:Copy+Clone+Default,constX:usize,constY:usize> MyMap2D<T,X,Y>",
+    "iter@impl<T:Copy+Clone+Default,constX:usize,constY:usize> MyMap2D<T,X,Y>",
+    "iter_mut@impl<T:Copy+Clone+Default,constX:usize,constY:usize> MyMap2D<T,X,Y>",
+    "iter_neighbors@impl<T:Copy+Clone+Default,constX:usize,constY:usize> MyMap2D<T,X,Y>"
+]
+[impl_blocks]
+include = [
+    "impl Compass",
+    "impl From<TronOutcome> for TronScore",
+    "impl GamePlayer for TronPlayer",
+    "impl HeuristicConfig for NoHeuristic",
+    "impl InputPositions",
+    "impl MoveStats",
+    "impl PlainPathNode",
+    "impl<'a,G,H,A,T> Iterator for BfsIterator<'a,G,H,A,T> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,T:MCTSTree<G,H,A>,T::NodeID:std::hash::Hash,",
+    "impl<G,Config> Default for ProgressiveWidening<G,Config> whereG:MCTSGame,Config:MCTSConfig<G::Player>,",
+    "impl<G,Config> ProgressiveWidening<G,Config> whereG:MCTSGame,Config:MCTSConfig<G::Player>,",
+    "impl<G,Config> UCTPolicy<G,Config> for DynamicC whereG:MCTSGame,Config:MCTSConfig<G::Player>,",
+    "impl<G,H,A,T> BfsWalker<G,H,A,T> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,T:MCTSTree<G,H,A>,T::NodeID:std::hash::Hash,",
+    "impl<G,H,A,UC> MCTSEdge<G,H,A> for BaseEdge<G,H,A,UC> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,UC:UCTCache<G,A::UCT,A::Config>,",
+    "impl<G,H,A,UC> MCTSNode<G,H,A> for BaseNode<G,H,A,UC> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,UC:UCTCache<G,A::UCT,A::Config>,",
+    "impl<G,H,A,USP,TT> MCTSTree<G,H,A> for PlainTree<G,H,A,USP,TT> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,USP:UCTStatsPolicy<G,H,A>,TT:TranspositionTable<G::State,usize>,",
+    "impl<G,H,A,USP,TT> PlainTree<G,H,A,USP,TT> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,USP:UCTStatsPolicy<G,H,A>,TT:TranspositionTable<G::State,usize>,",
+    "impl<G,H,A,USP,TT> PruneToRoot for PlainTree<G,H,A,USP,TT> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,USP:UCTStatsPolicy<G,H,A>,TT:TranspositionTable<G::State,usize>,",
+    "impl<G,H,A,USP,TT> TreeSize for PlainTree<G,H,A,USP,TT> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,USP:UCTStatsPolicy<G,H,A>,TT:TranspositionTable<G::State,usize>,",
+    "impl<G,H,A> UCTStatsPolicy<G,H,A> for HybridWithScoreCache whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,",
+    "impl<G,H,MC,UP,EP,SP,SS,MP,SO> MCTSAlgo<G,H> for PlainMCTS<G,H,MC,UP,EP,SP,SS,MP,SO> whereG:MCTSGame,H:Heuristic<G,SS>,MC:MCTSConfig<G::Player>,UP:UCTPolicy<G,MC>,EP:ExpansionPolicy<G,SS,H,MC>,SP:SimulationPolicy<G,SS,H,MC>,SS:SimulationScore<G>,MP:SelectMovePolicy<G>,SO:SolverPolicy<G>,",
+    "impl<G,H,MC,UP,EP,SP,SS,MP,SO> PlainMCTS<G,H,MC,UP,EP,SP,SS,MP,SO> whereG:MCTSGame,H:Heuristic<G,SS>,MC:MCTSConfig<G::Player>,UP:UCTPolicy<G,MC>,EP:ExpansionPolicy<G,SS,H,MC>,SP:SimulationPolicy<G,SS,H,MC>,SS:SimulationScore<G>,MP:SelectMovePolicy<G>,SO:SolverPolicy<G>,",
+    "impl<G,S,H,Config> ExpansionPolicy<G,S,H,Config> for ProgressiveWidening<G,Config> whereG:MCTSGame,S:SimulationScore<G>,H:Heuristic<G,S>,Config:MCTSConfig<G::Player>,",
+    "impl<G,S,H,Config> SimulationPolicy<G,S,H,Config> for DefaultSimulationPolicy whereG:MCTSGame,S:SimulationScore<G>,H:Heuristic<G,S>,Config:MCTSConfig<G::Player>,",
+    "impl<G,UCT,Config> UCTCache<G,UCT,Config> for ExploitationOnlyWithScoreCache whereG:MCTSGame,UCT:UCTPolicy<G,Config>,Config:MCTSConfig<G::Player>,",
+    "impl<G,UCT,Config> UCTCache<G,UCT,Config> for ExplorationOnlyWithScoreCache whereG:MCTSGame,UCT:UCTPolicy<G,Config>,Config:MCTSConfig<G::Player>,",
+    "impl<G:MCTSGame,S:SimulationScore<G>> Heuristic<G,S> for NoHeuristic",
+    "impl<G> SelectMovePolicy<G> for MostVisitedAndMaxMean whereG:MCTSGame,",
+    "impl<G> SimulationScore<G> for TronScore whereG:MCTSGame<Player=TronPlayer,Outcome=TronOutcome>,",
+    "impl<G> SolverPolicy<G> for NoSolver whereG:MCTSGame,",
+    "impl<Player:GamePlayer> Default for BaseConfig<Player>",
+    "impl<Player:GamePlayer> MCTSConfig<Player> for BaseConfig<Player>",
+    "impl<State,ID> TranspositionTable<State,ID> for TranspositionHashMap<State,ID> whereState:Eq+std::hash::Hash+Clone+Sync+Send,ID:Clone+Sync+Send,",
+    "impl<T:Copy+Clone+Default,constX:usize,constY:usize> Default for MyMap2D<T,X,Y>",
+    "impl<T:Copy+Clone+Default,constX:usize,constY:usize> MyMap2D<T,X,Y>",
+    "impl<constX:usize,constY:usize> Iterator for NeighborIter<X,Y>",
+    "impl<constX:usize,constY:usize> MapPoint<X,Y>"
+]
+exclude = [
+    "impl Display for Compass",
+    "impl From<(i32,i32)> for Compass",
+    "impl From<Compass> for (i32,i32)",
+    "impl From<Compass> for Point",
+    "impl From<Point> for Compass",
+    "impl HeuristicConfig for BaseHeuristicConfig",
+    "impl MCTSGame for TicTacToeMCTSGame",
+    "impl<G,Config> UCTPolicy<G,Config> for DynamicCWithExplorationBoost whereG:MCTSGame,Config:MCTSConfig<G::Player>,",
+    "impl<G,Config> UCTPolicy<G,Config> for StaticC whereG:MCTSGame,Config:MCTSConfig<G::Player>,",
+    "impl<G,Config> UCTPolicy<G,Config> for StaticCWithExplorationBoost whereG:MCTSGame,Config:MCTSConfig<G::Player>,",
+    "impl<G,H,A,T> DfsWalker<G,H,A,T> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,T:MCTSTree<G,H,A>,T::NodeID:std::hash::Hash,",
+    "impl<G,H,A,T> Iterator for DfsIterator<'_,G,H,A,T> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,T:MCTSTree<G,H,A>,T::NodeID:std::hash::Hash,",
+    "impl<G,H,A,UC> GuaranteedOutcome<G> for BaseNode<G,H,A,UC> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,UC:UCTCache<G,A::UCT,A::Config>,",
+    "impl<G,H,A,USP,TT> GuaranteedOutcome<G> for PlainTree<G,H,A,USP,TT> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,USP:UCTStatsPolicy<G,H,A>,TT:TranspositionTable<G::State,usize>,",
+    "impl<G,H,A,USP,TT> Reserve for PlainTree<G,H,A,USP,TT> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,USP:UCTStatsPolicy<G,H,A>,TT:TranspositionTable<G::State,usize>+Reserve,",
+    "impl<G,H,A> UCTStatsPolicy<G,H,A> for EdgeOnly whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,",
+    "impl<G,H,A> UCTStatsPolicy<G,H,A> for EdgeOnlyWithScoreCache whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,",
+    "impl<G,H,A> UCTStatsPolicy<G,H,A> for Hybrid whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,",
+    "impl<G,H,A> UCTStatsPolicy<G,H,A> for NodeOnly whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,",
+    "impl<G,H,A> UCTStatsPolicy<G,H,A> for NodeOnlyWithScoreCache whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,",
+    "impl<G,S,H,Config> Default for HeuristicProgressiveWidening<G,S,H,Config> whereG:MCTSGame,S:SimulationScore<G>,H:Heuristic<G,S>,Config:MCTSConfig<G::Player>,",
+    "impl<G,S,H,Config> ExpansionPolicy<G,S,H,Config> for ExpandAll<G> whereG:MCTSGame,S:SimulationScore<G>,H:Heuristic<G,S>,Config:MCTSConfig<G::Player>,",
+    "impl<G,S,H,Config> ExpansionPolicy<G,S,H,Config> for HeuristicProgressiveWidening<G,S,H,Config> whereG:MCTSGame,S:SimulationScore<G>,H:Heuristic<G,S>,Config:MCTSConfig<G::Player>,",
+    "impl<G,S,H,Config> HeuristicProgressiveWidening<G,S,H,Config> whereG:MCTSGame,S:SimulationScore<G>,H:Heuristic<G,S>,Config:MCTSConfig<G::Player>,",
+    "impl<G,S,H,Config> SimulationPolicy<G,S,H,Config> for EarlyCutoff whereG:MCTSGame,S:SimulationScore<G>,H:Heuristic<G,S>,Config:MCTSConfig<G::Player>,",
+    "impl<G,S,H,Config> SimulationPolicy<G,S,H,Config> for HeuristicCutoff whereG:MCTSGame,S:SimulationScore<G>,H:Heuristic<G,S>,Config:MCTSConfig<G::Player>,",
+    "impl<G,UCT,Config> UCTCache<G,UCT,Config> for ExploitationAndExploration whereG:MCTSGame,UCT:UCTPolicy<G,Config>,Config:MCTSConfig<G::Player>,",
+    "impl<G,UCT,Config> UCTCache<G,UCT,Config> for ExploitationAndExplorationWithScoreCache whereG:MCTSGame,UCT:UCTPolicy<G,Config>,Config:MCTSConfig<G::Player>,",
+    "impl<G,UCT,Config> UCTCache<G,UCT,Config> for ExploitationOnly whereG:MCTSGame,UCT:UCTPolicy<G,Config>,Config:MCTSConfig<G::Player>,",
+    "impl<G,UCT,Config> UCTCache<G,UCT,Config> for ExplorationOnly whereG:MCTSGame,UCT:UCTPolicy<G,Config>,Config:MCTSConfig<G::Player>,",
+    "impl<G,UCT,Config> UCTCache<G,UCT,Config> for NoUCTCache whereG:MCTSGame,UCT:UCTPolicy<G,Config>,Config:MCTSConfig<G::Player>,",
+    "impl<G:MCTSGame<Player=TwoPlayer,Outcome=TwoPlayerOutcome>> Default for SolverBounds<G>",
+    "impl<G:MCTSGame<Player=TwoPlayer,Outcome=TwoPlayerOutcome>> SolverBounds<G>",
+    "impl<G:MCTSGame<Player=TwoPlayer,Outcome=TwoPlayerOutcome>> SolverPolicy<G> for SolverBounds<G>",
+    "impl<G> Default for ExpandAll<G> whereG:MCTSGame,",
+    "impl<G> SelectMovePolicy<G> for MostVisited whereG:MCTSGame,",
+    "impl<G> SimulationScore<G> for TwoPlayerScore whereG:MCTSGame<Player=TwoPlayer,Outcome=TwoPlayerOutcome>,",
+    "impl<State,ID> Reserve for TranspositionHashMap<State,ID> whereState:Eq+std::hash::Hash+Clone+Sync+Send,ID:Clone+Sync+Send,",
+    "impl<State,ID> TranspositionTable<State,ID> for NoTranspositionTable",
+    "impl<T:Copy+Clone+Default+Display,constX:usize,constY:usize> Display for MyMap2D<T,X,Y>",
+    "impl<T:Copy+Clone+Default+From<char>,constX:usize,constY:usize> From<&str> for MyMap2D<T,X,Y>",
+    "impl<constX:usize,constY:usize> Display for MapPoint<X,Y>",
+    "impl<constX:usize,constY:usize> From<(usize,usize)> for MapPoint<X,Y>",
+    "impl<constX:usize,constY:usize> From<MapPoint<X,Y>> for (usize,usize)",
+    "impl<constX:usize,constY:usize> From<MapPoint<X,Y>> for Point",
+    "impl<constX:usize,constY:usize> Ord for MapPoint<X,Y>",
+    "impl<constX:usize,constY:usize> PartialOrd for MapPoint<X,Y>",
+    "impl<constX:usize,constY:usize> TryFrom<Point> for MapPoint<X,Y>"
+]
