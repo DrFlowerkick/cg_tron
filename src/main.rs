@@ -1,16 +1,16 @@
-use my_lib::my_compass::Compass;
 use my_lib::my_mcts::{
     BaseConfig, DefaultSimulationPolicy, DynamicC, HybridWithScoreCache, MCTSAlgo, MCTSGame,
     MostVisitedAndMaxMean, NoHeuristic, NoSolver, PlainMCTS, PlainTTHashMap, PlainTree,
     ProgressiveWidening, PruneToRoot, TreeSize,
 };
+use my_lib::{my_compass::Compass, my_geometry::my_point::Point};
 
 use std::io;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cg_tron::{InputPositions, TronMCTSGame, TronPlayer, TronScore, TronState};
+use cg_tron::{Four, TronMCTSGame, TronPlayer, TronScore, TronState};
 
 macro_rules! parse_input {
     ($x:expr, $t:ident) => {
@@ -21,7 +21,7 @@ macro_rules! parse_input {
 fn main() {
     let mut start = Instant::now();
     let time_out_first_turn = Duration::from_millis(80);
-    let time_out_successive_turns = Duration::from_millis(40);
+    let time_out_successive_turns = Duration::from_millis(60);
     let time_out_rec_input = Duration::from_millis(1);
     let time_out_no_rec_iterations = Duration::from_millis(10);
     let time_out_codingame_input = Duration::from_millis(60_000);
@@ -35,20 +35,21 @@ fn main() {
             let inputs = input_line.split(" ").collect::<Vec<_>>();
             let n = parse_input!(inputs[0], usize); // total number of players (2 to 4).
             let p = parse_input!(inputs[1], usize); // your player number (0 to 3).
-            let mut player_positions = InputPositions::default();
-            for i in 0..n {
+            let mut tails: Four<Point> = Four::new();
+            let mut heads: Four<Point> = Four::new();
+            for _ in 0..n {
                 let mut input_line = String::new();
                 io::stdin().read_line(&mut input_line).unwrap();
                 let inputs = input_line.split(" ").collect::<Vec<_>>();
-                let x0 = parse_input!(inputs[0], i32); // tail X coordinate of lightcycle (or -1)
-                let y0 = parse_input!(inputs[1], i32); // tail Y coordinate of lightcycle (or -1)
-                player_positions.set_tail(i, x0, y0);
-                let x1 = parse_input!(inputs[2], i32); // head X coordinate of lightcycle (or -1)
-                let y1 = parse_input!(inputs[3], i32); // head Y coordinate of lightcycle (or -1)
-                player_positions.set_head(i, x1, y1);
+                let x0 = parse_input!(inputs[0], i64); // tail X coordinate of lightcycle (or -1)
+                let y0 = parse_input!(inputs[1], i64); // tail Y coordinate of lightcycle (or -1)
+                tails.push((x0, y0).into());
+                let x1 = parse_input!(inputs[2], i64); // head X coordinate of lightcycle (or -1)
+                let y1 = parse_input!(inputs[3], i64); // head Y coordinate of lightcycle (or -1)
+                heads.push((x1, y1).into());
             }
             // send input
-            if tx.send((n, p, player_positions, Instant::now())).is_err() {
+            if tx.send((n, p, tails, heads, Instant::now())).is_err() {
                 break;
             }
         }
@@ -89,7 +90,7 @@ fn main() {
 
     loop {
         match rx.recv_timeout(time_out_rec_input) {
-            Ok((num_players, my_index, player_positions, iir)) => {
+            Ok((num_players, my_index, tails, heads, iir)) => {
                 // codingame input received: opponent move or initial input
                 //let time_elapsed = start.elapsed();
                 if first_turn {
@@ -98,13 +99,13 @@ fn main() {
                         "Should have reset first_turn flag before receiving second input."
                     );
                     //eprintln!("time of initial input: {:?}", time_elapsed);
-                    game_data = TronState::new(num_players, my_index, player_positions);
+                    game_data = TronState::new(num_players, my_index, tails, heads);
                     mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 4);
                 } else {
                     // successive turn
                     //eprintln!("time elapsed other players: {:?}", time_elapsed);
                     turn_counter += 1;
-                    game_data.update_state(my_index, player_positions);
+                    game_data.update_state(my_index, heads);
                     // set root to opponent move
                     if !mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 4) {
                         eprintln!("Reset root after opponent move in turn {}.", turn_counter);
@@ -152,12 +153,10 @@ fn main() {
                             _ => panic!("unexpected move"),
                         }
                     );
-                    // wait one ms to allow stdout to process move
-                    thread::sleep(Duration::from_millis(1));
                     // set root to my move; we expect to always find root, since we selected move from existing nodes
                     assert!(mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 1));
                     let prune_pred = |total_size: usize, size_from_root: usize| -> bool {
-                        total_size / size_from_root > 4
+                        total_size - size_from_root > size_from_root
                     };
                     mcts_tron_tree.prune_to_root_if(prune_pred);
                     eprintln!(

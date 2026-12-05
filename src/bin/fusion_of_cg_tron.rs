@@ -11,7 +11,7 @@ macro_rules! parse_input {
 fn main() {
     let mut start = Instant::now();
     let time_out_first_turn = Duration::from_millis(80);
-    let time_out_successive_turns = Duration::from_millis(40);
+    let time_out_successive_turns = Duration::from_millis(60);
     let time_out_rec_input = Duration::from_millis(1);
     let time_out_no_rec_iterations = Duration::from_millis(10);
     let time_out_codingame_input = Duration::from_millis(60_000);
@@ -23,19 +23,20 @@ fn main() {
             let inputs = input_line.split(" ").collect::<Vec<_>>();
             let n = parse_input!(inputs[0], usize);
             let p = parse_input!(inputs[1], usize);
-            let mut player_positions = InputPositions::default();
-            for i in 0..n {
+            let mut tails: Four<Point> = Four::new();
+            let mut heads: Four<Point> = Four::new();
+            for _ in 0..n {
                 let mut input_line = String::new();
                 io::stdin().read_line(&mut input_line).unwrap();
                 let inputs = input_line.split(" ").collect::<Vec<_>>();
-                let x0 = parse_input!(inputs[0], i32);
-                let y0 = parse_input!(inputs[1], i32);
-                player_positions.set_tail(i, x0, y0);
-                let x1 = parse_input!(inputs[2], i32);
-                let y1 = parse_input!(inputs[3], i32);
-                player_positions.set_head(i, x1, y1);
+                let x0 = parse_input!(inputs[0], i64);
+                let y0 = parse_input!(inputs[1], i64);
+                tails.push((x0, y0).into());
+                let x1 = parse_input!(inputs[2], i64);
+                let y1 = parse_input!(inputs[3], i64);
+                heads.push((x1, y1).into());
             }
-            if tx.send((n, p, player_positions, Instant::now())).is_err() {
+            if tx.send((n, p, tails, heads, Instant::now())).is_err() {
                 break;
             }
         }
@@ -70,17 +71,17 @@ fn main() {
     let mut number_of_iterations = 0;
     loop {
         match rx.recv_timeout(time_out_rec_input) {
-            Ok((num_players, my_index, player_positions, iir)) => {
+            Ok((num_players, my_index, tails, heads, iir)) => {
                 if first_turn {
                     assert_eq!(
                         turn_counter, 0,
                         "Should have reset first_turn flag before receiving second input."
                     );
-                    game_data = TronState::new(num_players, my_index, player_positions);
+                    game_data = TronState::new(num_players, my_index, tails, heads);
                     mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 4);
                 } else {
                     turn_counter += 1;
-                    game_data.update_state(my_index, player_positions);
+                    game_data.update_state(my_index, heads);
                     if !mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 4) {
                         eprintln!("Reset root after opponent move in turn {}.", turn_counter);
                     }
@@ -120,10 +121,9 @@ fn main() {
                             _ => panic!("unexpected move"),
                         }
                     );
-                    thread::sleep(Duration::from_millis(1));
                     assert!(mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 1));
                     let prune_pred = |total_size: usize, size_from_root: usize| -> bool {
-                        total_size / size_from_root > 4
+                        total_size - size_from_root > size_from_root
                     };
                     mcts_tron_tree.prune_to_root_if(prune_pred);
                     eprintln!(
@@ -152,31 +152,60 @@ fn main() {
         }
     }
 }
+use std::ops::BitOr;
+use std::ops::BitOrAssign;
+type Four<T> = MyArray<T, 4>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-struct TronPlayerList {
-    max_index: usize,
-    ids: [Option<u8>; 4],
+struct BitMap {
+    map: MyArray<u32, 20>,
 }
-impl TronPlayerList {
-    fn new(num_players: usize) -> Self {
-        let mut new = Self {
-            max_index: num_players - 1,
-            ids: [None; 4],
-        };
-        for i in 0..num_players {
-            let id: u8 = 1 << i;
-            new.ids[i] = Some(id);
+impl BitMap {
+    fn new() -> Self {
+        Self {
+            map: MyArray::init(0, 20),
         }
-        new
     }
-    fn get_id(&self, player: TronPlayer) -> Option<u8> {
-        self.ids[player.0]
+    fn new_free() -> Self {
+        Self {
+            map: MyArray::init(0b11111_11111_11111_11111_11111_11111, 20),
+        }
     }
-    fn set_dead(&mut self, player: TronPlayer) {
-        self.ids[player.0] = None;
+    fn is_free(&self, pos: Point) -> bool {
+        if !BitMap::is_valid_point(pos) {
+            return false;
+        }
+        self.map[pos.y as usize] & 1 << pos.x != 0
     }
-    fn get_is_free_mask(&self) -> u8 {
-        self.ids.into_iter().flatten().sum()
+    fn set_bit(&mut self, pos: Point) {
+        if BitMap::is_valid_point(pos) {
+            self.map[pos.y as usize] |= 1 << pos.x;
+        }
+    }
+    fn unset_bit(&mut self, pos: Point) {
+        if BitMap::is_valid_point(pos) {
+            self.map[pos.y as usize] &= !(1 << pos.x);
+        }
+    }
+    fn is_valid_point(pos: Point) -> bool {
+        pos.x >= 0 && pos.x < 30 && pos.y >= 0 && pos.y < 20
+    }
+}
+impl BitOr for BitMap {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self::Output {
+        BitMap {
+            map: self
+                .map
+                .iter()
+                .zip(rhs.map.iter())
+                .map(|(s, r)| s | r)
+                .collect(),
+        }
+    }
+}
+impl BitOrAssign for BitMap {
+    fn bitor_assign(&mut self, rhs: Self) {
+        *self = *self | rhs;
     }
 }
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy, Default)]
@@ -185,28 +214,28 @@ impl TronPlayer {
     fn new(index: usize) -> Self {
         Self(index)
     }
-    fn next_player(&self, player_list: &TronPlayerList) -> Self {
+    fn next_player(&self, player_list: Four<bool>) -> Self {
         let mut index = self.0;
         loop {
-            index = if index == player_list.max_index {
+            index = if index == player_list.len() - 1 {
                 0
             } else {
                 index + 1
             };
-            if player_list.ids[index].is_some() {
+            if player_list[index] {
                 return Self(index);
             }
         }
     }
-    fn previous_player(&self, player_list: &TronPlayerList) -> Self {
+    fn previous_player(&self, player_list: Four<bool>) -> Self {
         let mut index = self.0;
         loop {
             index = if index == 0 {
-                player_list.max_index
+                player_list.len() - 1
             } else {
                 index - 1
             };
-            if player_list.ids[index].is_some() {
+            if player_list[index] {
                 return Self(index);
             }
         }
@@ -215,16 +244,14 @@ impl TronPlayer {
 impl GamePlayer for TronPlayer {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 struct TronOutcome {
-    num_players: u8,
-    remaining_players: u8,
-    ranking: [u8; 4],
+    remaining_players: u32,
+    ranking: Four<u32>,
 }
 impl TronOutcome {
     fn new(num_players: usize) -> Self {
         let mut new = Self {
-            num_players: num_players as u8,
-            remaining_players: num_players as u8,
-            ranking: [num_players as u8 - 1; 4],
+            remaining_players: num_players as u32,
+            ranking: Four::init(num_players as u32 - 1, num_players),
         };
         for i in 0..num_players {
             new.ranking[i] = 0;
@@ -244,9 +271,9 @@ struct TronScore {
 impl From<TronOutcome> for TronScore {
     fn from(value: TronOutcome) -> Self {
         let mut ts = Self::default();
-        let divisor = (value.num_players - 1) as f32;
-        for (i, rank) in value.ranking.into_iter().enumerate() {
-            let score = (value.num_players - 1 - rank) as f32 / divisor;
+        let worst_rank = (value.ranking.len() - 1) as f32;
+        for (i, rank) in value.ranking.iter().enumerate() {
+            let score = (worst_rank - *rank as f32) / worst_rank;
             ts.score[i] = score;
         }
         ts
@@ -260,98 +287,69 @@ where
         self.score[player.0]
     }
 }
-type TronMap = MyMap2D<u8, 30, 20>;
-type TronPos = MapPoint<30, 20>;
-#[derive(Debug, Clone, Copy, Default)]
-struct InputPositions {
-    tails: [Option<TronPos>; 4],
-    heads: [Option<TronPos>; 4],
-}
-impl InputPositions {
-    fn set_tail(&mut self, index: usize, x: i32, y: i32) {
-        if x >= 0 {
-            self.tails[index] = Some(TronPos::new(x as usize, y as usize));
-        }
-    }
-    fn set_head(&mut self, index: usize, x: i32, y: i32) {
-        if x >= 0 {
-            self.heads[index] = Some(TronPos::new(x as usize, y as usize));
-        }
-    }
-}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 struct TronState {
-    player_list: TronPlayerList,
-    mask: u8,
+    free: BitMap,
+    tracks: Four<BitMap>,
+    heads: Four<Point>,
+    player_list: Four<bool>,
     current_player: TronPlayer,
     previous_player: TronPlayer,
     outcome: TronOutcome,
-    map: TronMap,
-    heads: [TronPos; 4],
 }
 impl TronState {
-    fn new(num_players: usize, my_index: usize, player_positions: InputPositions) -> Self {
-        let player_list = TronPlayerList::new(num_players);
-        let mask = player_list.get_is_free_mask();
-        let current_player = TronPlayer::new(my_index);
-        let previous_player = current_player.previous_player(&player_list);
-        let outcome = TronOutcome::new(num_players);
-        let mut map = TronMap::new();
-        let mut heads = [TronPos::default(); 4];
-        for (index, (tail, head)) in player_positions
-            .tails
-            .into_iter()
-            .take(num_players)
-            .flatten()
-            .zip(player_positions.heads.into_iter().flatten())
-            .enumerate()
-        {
-            let id = player_list.get_id(TronPlayer(index)).unwrap();
-            map.set(tail, id);
-            map.set(head, id);
-            heads[index] = head;
+    fn new(num_players: usize, my_index: usize, tails: Four<Point>, heads: Four<Point>) -> Self {
+        let mut free = BitMap::new_free();
+        let mut tracks = MyArray::init(BitMap::new(), num_players);
+        for (index, (tail, head)) in tails.iter().zip(heads.iter()).enumerate() {
+            free.unset_bit(*tail);
+            free.unset_bit(*head);
+            tracks[index].set_bit(*tail);
+            tracks[index].set_bit(*head);
         }
+        let player_list = Four::init(true, num_players);
+        let current_player = TronPlayer::new(my_index);
+        let previous_player = current_player.previous_player(player_list);
+        let outcome = TronOutcome::new(num_players);
         Self {
+            free,
+            tracks,
+            heads,
             player_list,
-            mask,
             current_player,
             previous_player,
             outcome,
-            map,
-            heads,
         }
     }
-    fn update_state(&mut self, my_index: usize, player_positions: InputPositions) {
+    fn update_state(&mut self, my_index: usize, heads: Four<Point>) {
         self.current_player = TronPlayer::new(my_index);
-        self.previous_player = self.current_player.previous_player(&self.player_list);
-        let mut player = self.current_player.next_player(&self.player_list);
+        self.previous_player = self.current_player.previous_player(self.player_list);
+        let mut player = self.current_player.next_player(self.player_list);
         loop {
-            if let Some(id) = self.player_list.get_id(player) {
-                if let Some(head) = player_positions.heads[player.0] {
-                    self.heads[player.0] = head;
-                    self.map.set(head, id);
-                } else {
-                    eprintln!("player {} is dead!", player.0);
-                    self.outcome.set_rank(player.0);
-                    self.player_list.set_dead(player);
-                }
+            if BitMap::is_valid_point(heads[player.0]) {
+                self.heads[player.0] = heads[player.0];
+                self.free.unset_bit(heads[player.0]);
+                self.tracks[player.0].set_bit(heads[player.0]);
+            } else {
+                self.outcome.set_rank(player.0);
+                self.set_player_dead(player);
             }
             if player == self.current_player {
                 break;
             }
-            player = player.next_player(&self.player_list);
+            player = player.next_player(self.player_list);
         }
-        self.mask = self.player_list.get_is_free_mask();
-        eprintln!("state updated");
     }
-    fn is_free(&self, pos: TronPos) -> bool {
-        self.map.get(pos) & self.mask == 0
+    fn set_player_dead(&mut self, player: TronPlayer) {
+        self.free |= self.tracks[player.0];
+        self.tracks[player.0] = BitMap::new();
+        self.player_list[player.0] = false;
     }
-    fn iter_neighbors(&self) -> impl Iterator<Item = Compass> {
-        self.heads[self.current_player.0]
-            .iter_neighbors(Compass::N, false, false, false)
-            .filter(|(p, _)| self.map.get(*p) & self.mask == 0)
-            .map(|(_, c)| c)
+    fn iter_neighbors(&self, pos: Point) -> impl Iterator<Item = (Compass, Point)> {
+        Compass::cardinals().into_iter().filter_map(move |c| {
+            let n = pos.add(c);
+            self.free.is_free(n).then_some((c, n))
+        })
     }
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -362,28 +360,28 @@ impl MCTSGame for TronMCTSGame {
     type Player = TronPlayer;
     type Outcome = TronOutcome;
     fn available_moves<'a>(state: &'a Self::State) -> Box<dyn Iterator<Item = Self::Move> + 'a> {
-        if state.iter_neighbors().next().is_none() {
+        let pos = state.heads[state.current_player.0];
+        if state.iter_neighbors(pos).next().is_none() {
             return Box::new([Compass::N].into_iter());
         }
-        Box::new(state.iter_neighbors())
+        Box::new(state.iter_neighbors(pos).map(|(c, _)| c))
     }
     fn apply_move(state: &Self::State, mv: &Self::Move) -> Self::State {
         let mut next_state = *state;
         next_state.previous_player = next_state.current_player;
-        if let Some(next_pos) = next_state.heads[next_state.current_player.0].neighbor(*mv)
-            && next_state.is_free(next_pos)
-            && let Some(id) = next_state.player_list.get_id(next_state.current_player)
-        {
-            next_state.map.set(next_pos, id);
-            next_state.heads[next_state.current_player.0] = next_pos;
+        let pos = state.heads[state.current_player.0].add(*mv);
+        if state.free.is_free(pos) {
+            next_state.free.unset_bit(pos);
+            next_state.tracks[state.current_player.0].set_bit(pos);
+            next_state.heads[state.current_player.0] = pos;
         } else {
             next_state.outcome.set_rank(next_state.current_player.0);
-            next_state.player_list.set_dead(next_state.current_player);
-            next_state.mask = next_state.player_list.get_is_free_mask();
+            next_state.player_list[state.current_player.0] = false;
+            next_state.set_player_dead(state.current_player);
         }
         next_state.current_player = next_state
             .current_player
-            .next_player(&next_state.player_list);
+            .next_player(next_state.player_list);
         next_state
     }
     fn evaluate(state: &Self::State) -> Option<Self::Outcome> {
@@ -394,6 +392,68 @@ impl MCTSGame for TronMCTSGame {
     }
     fn previous_player(state: &Self::State) -> Self::Player {
         state.previous_player
+    }
+}
+use std::iter::FromIterator;
+use std::ops::Index;
+use std::ops::IndexMut;
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+struct MyArray<T, const N: usize> {
+    items: [T; N],
+    n_items: usize,
+}
+impl<T: Copy + Clone + Default, const N: usize> MyArray<T, N> {
+    fn new() -> Self {
+        Self {
+            items: [T::default(); N],
+            n_items: 0,
+        }
+    }
+    fn init(init_item: T, n_init_items: usize) -> Self {
+        Self {
+            items: [init_item; N],
+            n_items: n_init_items,
+        }
+    }
+    fn push(&mut self, item: T) {
+        if self.n_items == N {
+            panic!("line {}", line!());
+        }
+        self.items[self.n_items] = item;
+        self.n_items += 1;
+    }
+    fn len(&self) -> usize {
+        self.n_items
+    }
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.items.iter().take(self.n_items)
+    }
+}
+impl<T: Copy + Clone + Default, const N: usize> Index<usize> for MyArray<T, N> {
+    type Output = T;
+    fn index(&self, index: usize) -> &Self::Output {
+        assert!(index < self.n_items);
+        &self.items[index]
+    }
+}
+impl<T: Copy + Clone + Default, const N: usize> IndexMut<usize> for MyArray<T, N> {
+    fn index_mut(&mut self, index: usize) -> &mut Self::Output {
+        assert!(index < self.n_items);
+        &mut self.items[index]
+    }
+}
+impl<T: Copy + Clone + Default, const N: usize> FromIterator<T> for MyArray<T, N> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut my_array: MyArray<T, N> = MyArray::new();
+        for i in iter {
+            my_array.push(i);
+        }
+        my_array
+    }
+}
+impl<T: Copy + Clone + Default, const N: usize> Default for MyArray<T, N> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -409,221 +469,62 @@ enum Compass {
     #[default]
     Center,
 }
+impl From<Point> for Compass {
+    fn from(value: Point) -> Self {
+        match (value.x, value.y) {
+            (0, 0) => Compass::Center,
+            (0, -1) => Compass::N,
+            (1, -1) => Compass::NE,
+            (1, 0) => Compass::E,
+            (1, 1) => Compass::SE,
+            (0, 1) => Compass::S,
+            (-1, 1) => Compass::SW,
+            (-1, 0) => Compass::W,
+            (-1, -1) => Compass::NW,
+            _ => panic!("bad compass point"),
+        }
+    }
+}
 impl Compass {
-    fn clockwise(&self) -> Self {
-        match self {
-            Compass::N => Compass::NE,
-            Compass::NE => Compass::E,
-            Compass::E => Compass::SE,
-            Compass::SE => Compass::S,
-            Compass::S => Compass::SW,
-            Compass::SW => Compass::W,
-            Compass::W => Compass::NW,
-            Compass::NW => Compass::N,
-            Compass::Center => Compass::Center,
-        }
-    }
-    fn counterclockwise(&self) -> Self {
-        match self {
-            Compass::N => Compass::NW,
-            Compass::NW => Compass::W,
-            Compass::W => Compass::SW,
-            Compass::SW => Compass::S,
-            Compass::S => Compass::SE,
-            Compass::SE => Compass::E,
-            Compass::E => Compass::NE,
-            Compass::NE => Compass::N,
-            Compass::Center => Compass::Center,
-        }
-    }
-    fn is_ordinal(&self) -> bool {
-        matches!(self, Compass::NE | Compass::SE | Compass::SW | Compass::NW)
-    }
-    fn is_center(&self) -> bool {
-        *self == Compass::Center
+    const fn cardinals() -> [Compass; 4] {
+        [Compass::N, Compass::E, Compass::S, Compass::W]
     }
 }
-#[derive(Debug, Eq, PartialEq, Copy, Clone, Default, Hash)]
-struct MapPoint<const X: usize, const Y: usize> {
-    x: usize,
-    y: usize,
+#[derive(Debug, Eq, PartialEq, Copy, Clone, Default, Hash, PartialOrd, Ord)]
+struct Point {
+    y: i64,
+    x: i64,
 }
-impl<const X: usize, const Y: usize> MapPoint<X, Y> {
-    fn new(x: usize, y: usize) -> Self {
-        if X == 0 {
-            panic!("line {}, minimum size of dimension X is 1", line!());
-        }
-        if Y == 0 {
-            panic!("line {}, minimum size of dimension Y is 1", line!());
-        }
-        let result = MapPoint { x, y };
-        if !result.is_in_map() {
-            panic!("line {}, coordinates are out of range", line!());
-        }
-        result
-    }
-    fn x(&self) -> usize {
-        self.x
-    }
-    fn y(&self) -> usize {
-        self.y
-    }
-    fn is_in_map(&self) -> bool {
-        self.x < X && self.y < Y
-    }
-    fn offset_pp(&self, offset: (usize, usize)) -> Option<MapPoint<X, Y>> {
-        let result = MapPoint {
-            x: self.x + offset.0,
-            y: self.y + offset.1,
-        };
-        if result.is_in_map() {
-            Some(result)
-        } else {
-            None
-        }
-    }
-    fn offset_mm(&self, offset: (usize, usize)) -> Option<MapPoint<X, Y>> {
-        if offset.0 > self.x || offset.1 > self.y {
-            return None;
-        }
-        Some(MapPoint {
-            x: self.x - offset.0,
-            y: self.y - offset.1,
-        })
-    }
-    fn neighbor(&self, orientation: Compass) -> Option<MapPoint<X, Y>> {
-        match orientation {
-            Compass::Center => Some(*self),
-            Compass::N => self.offset_mm((0, 1)),
-            Compass::NE => self.offset_mm((0, 1)).and_then(|n| n.offset_pp((1, 0))),
-            Compass::E => self.offset_pp((1, 0)),
-            Compass::SE => self.offset_pp((1, 1)),
-            Compass::S => self.offset_pp((0, 1)),
-            Compass::SW => self.offset_pp((0, 1)).and_then(|s| s.offset_mm((1, 0))),
-            Compass::W => self.offset_mm((1, 0)),
-            Compass::NW => self.offset_mm((1, 1)),
-        }
-    }
-    fn iter_neighbors(
-        self,
-        initial_orientation: Compass,
-        rotation_direction: bool,
-        include_center: bool,
-        include_corners: bool,
-    ) -> impl Iterator<Item = (MapPoint<X, Y>, Compass)> {
-        NeighborIter::new(
-            self,
-            initial_orientation,
-            rotation_direction,
-            include_center,
-            include_corners,
-        )
+impl From<(i64, i64)> for Point {
+    fn from(value: (i64, i64)) -> Self {
+        Point::new(value.0, value.1)
     }
 }
-struct NeighborIter<const X: usize, const Y: usize> {
-    include_center: bool,
-    include_corners: bool,
-    center_point: MapPoint<X, Y>,
-    initial_orientation: Compass,
-    current_orientation: Compass,
-    rotation_direction: bool,
-    finished: bool,
-}
-impl<const X: usize, const Y: usize> NeighborIter<X, Y> {
-    fn new(
-        center_point: MapPoint<X, Y>,
-        initial_orientation: Compass,
-        rotation_direction: bool,
-        include_center: bool,
-        include_corners: bool,
-    ) -> Self {
-        if initial_orientation.is_center() {
-            panic!("line {}, need direction", line!());
-        }
-        if !include_corners && initial_orientation.is_ordinal() {
-            panic!("line {}, need side direction", line!());
-        }
-        NeighborIter {
-            include_center,
-            include_corners,
-            center_point,
-            initial_orientation,
-            current_orientation: initial_orientation,
-            rotation_direction,
-            finished: false,
-        }
-    }
-    fn rotate_orientation(&mut self) {
-        if self.include_center {
-            self.include_center = false;
-        } else if self.rotation_direction {
-            self.current_orientation = if self.include_corners {
-                self.current_orientation.clockwise()
-            } else {
-                self.current_orientation.clockwise().clockwise()
-            };
-            self.finished = self.current_orientation == self.initial_orientation;
-        } else {
-            self.current_orientation = if self.include_corners {
-                self.current_orientation.counterclockwise()
-            } else {
-                self.current_orientation
-                    .counterclockwise()
-                    .counterclockwise()
-            };
-            self.finished = self.current_orientation == self.initial_orientation;
+impl From<Compass> for Point {
+    fn from(value: Compass) -> Self {
+        match value {
+            Compass::Center => (0, 0).into(),
+            Compass::N => (0, -1).into(),
+            Compass::NE => (1, -1).into(),
+            Compass::E => (1, 0).into(),
+            Compass::SE => (1, 1).into(),
+            Compass::S => (0, 1).into(),
+            Compass::SW => (-1, 1).into(),
+            Compass::W => (-1, 0).into(),
+            Compass::NW => (-1, -1).into(),
         }
     }
 }
-impl<const X: usize, const Y: usize> Iterator for NeighborIter<X, Y> {
-    type Item = (MapPoint<X, Y>, Compass);
-    fn next(&mut self) -> Option<Self::Item> {
-        while !self.finished {
-            let result = if self.include_center {
-                Some((self.center_point, Compass::Center))
-            } else {
-                self.center_point
-                    .neighbor(self.current_orientation)
-                    .map(|n| (n, self.current_orientation))
-            };
-            match result {
-                Some(map_point) => {
-                    self.rotate_orientation();
-                    return Some(map_point);
-                }
-                None => self.rotate_orientation(),
-            }
-        }
-        None
+impl Point {
+    fn new(x: i64, y: i64) -> Self {
+        Point { x, y }
     }
-}
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
-struct MyMap2D<T, const X: usize, const Y: usize> {
-    items: [[T; X]; Y],
-}
-impl<T: Copy + Clone + Default, const X: usize, const Y: usize> MyMap2D<T, X, Y> {
-    fn new() -> Self {
-        if X == 0 {
-            panic!("line {}, minimum one column", line!());
+    fn add(&self, offset: impl Into<Point>) -> Point {
+        let offset = offset.into();
+        Point {
+            x: self.x + offset.x,
+            y: self.y + offset.y,
         }
-        if Y == 0 {
-            panic!("line {}, minimum one row", line!());
-        }
-        Self {
-            items: [[T::default(); X]; Y],
-        }
-    }
-    fn get(&self, coordinates: MapPoint<X, Y>) -> &T {
-        &self.items[coordinates.y()][coordinates.x()]
-    }
-    fn set(&mut self, coordinates: MapPoint<X, Y>, value: T) -> &T {
-        self.items[coordinates.y()][coordinates.x()] = value;
-        &self.items[coordinates.y()][coordinates.x()]
-    }
-}
-impl<T: Copy + Clone + Default, const X: usize, const Y: usize> Default for MyMap2D<T, X, Y> {
-    fn default() -> Self {
-        Self::new()
     }
 }
 use std::collections::HashMap;
@@ -1741,11 +1642,16 @@ where
         if root_id == 0 {
             return;
         }
-        self.nodes.drain(..root_id);
-        self.edges.drain(..root_id);
+        let min_id = self.edges[root_id..]
+            .iter()
+            .flat_map(|e| e.iter().map(|(i, _)| *i))
+            .min()
+            .unwrap_or_default();
+        self.nodes.drain(..min_id);
+        self.edges.drain(..min_id);
         for edge in self.edges.iter_mut() {
             for (child_id, _) in edge.iter_mut() {
-                *child_id -= root_id;
+                *child_id -= min_id;
             }
         }
         self.set_root(0);
