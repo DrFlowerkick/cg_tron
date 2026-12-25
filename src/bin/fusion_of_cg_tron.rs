@@ -44,23 +44,28 @@ fn main() {
     let expected_num_nodes = 400_000;
     type TronMCTS = PlainMCTS<
         TronMCTSGame,
-        NoHeuristic,
+        TronHeuristic,
         BaseConfig<TronPlayer>,
         DynamicC,
-        ProgressiveWidening<TronMCTSGame, BaseConfig<TronPlayer>>,
-        DefaultSimulationPolicy,
+        HeuristicProgressiveWidening<
+            TronMCTSGame,
+            TronScore,
+            TronHeuristic,
+            BaseConfig<TronPlayer>,
+        >,
+        HeuristicCutoff,
         TronScore,
         MostVisitedAndMaxMean,
         NoSolver,
     >;
     type TronTree = PlainTree<
         TronMCTSGame,
-        NoHeuristic,
+        TronHeuristic,
         TronMCTS,
         HybridWithScoreCache,
         PlainTTHashMap<TronState>,
     >;
-    let mcts_tron = TronMCTS::new(BaseConfig::default(), NoHeuristic {});
+    let mcts_tron = TronMCTS::new(BaseConfig::default(), BaseHeuristicConfig::default());
     let mut mcts_tron_tree = TronTree::new(expected_num_nodes);
     let mut game_data = TronState::default();
     let mut turn_counter = 0;
@@ -152,60 +157,50 @@ fn main() {
         }
     }
 }
-use std::ops::BitOr;
-use std::ops::BitOrAssign;
-type Four<T> = MyArray<T, 4>;
+#[derive(Clone)]
+struct TronHeuristic {}
+impl Heuristic<TronMCTSGame, TronScore> for TronHeuristic {
+    type Config = BaseHeuristicConfig;
+    fn evaluate_state(
+        state: &<TronMCTSGame as MCTSGame>::State,
+        _heuristic_config: &Self::Config,
+    ) -> TronScore {
+        let owned = state.flood_fill(None);
+        let owned: Four<u32> = owned.iter().map(|bm| bm.count_ones()).collect();
+        let total = owned.iter().sum::<u32>() as f32;
+        TronScore {
+            score: owned.iter().map(|o| *o as f32 / total).collect(),
+        }
+    }
+    fn evaluate_move(
+        state: &<TronMCTSGame as MCTSGame>::State,
+        mv: &<TronMCTSGame as MCTSGame>::Move,
+        heuristic_config: &Self::Config,
+    ) -> TronScore {
+        let new_state = TronMCTSGame::apply_move(state, mv);
+        TronHeuristic::evaluate_state(&new_state, heuristic_config)
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-struct BitMap {
-    map: MyArray<u32, 20>,
+struct TronOutcome {
+    remaining_players: u32,
+    ranking: Four<u32>,
 }
-impl BitMap {
-    fn new() -> Self {
-        Self {
-            map: MyArray::init(0, 20),
+impl TronOutcome {
+    fn new(num_players: usize) -> Self {
+        let mut new = Self {
+            remaining_players: num_players as u32,
+            ranking: Four::init(num_players as u32 - 1, num_players),
+        };
+        for i in 0..num_players {
+            new.ranking[i] = 0;
         }
+        new
     }
-    fn new_free() -> Self {
-        Self {
-            map: MyArray::init(0b11111_11111_11111_11111_11111_11111, 20),
-        }
-    }
-    fn is_free(&self, pos: Point) -> bool {
-        if !BitMap::is_valid_point(pos) {
-            return false;
-        }
-        self.map[pos.y as usize] & 1 << pos.x != 0
-    }
-    fn set_bit(&mut self, pos: Point) {
-        if BitMap::is_valid_point(pos) {
-            self.map[pos.y as usize] |= 1 << pos.x;
-        }
-    }
-    fn unset_bit(&mut self, pos: Point) {
-        if BitMap::is_valid_point(pos) {
-            self.map[pos.y as usize] &= !(1 << pos.x);
-        }
-    }
-    fn is_valid_point(pos: Point) -> bool {
-        pos.x >= 0 && pos.x < 30 && pos.y >= 0 && pos.y < 20
-    }
-}
-impl BitOr for BitMap {
-    type Output = Self;
-    fn bitor(self, rhs: Self) -> Self::Output {
-        BitMap {
-            map: self
-                .map
-                .iter()
-                .zip(rhs.map.iter())
-                .map(|(s, r)| s | r)
-                .collect(),
-        }
-    }
-}
-impl BitOrAssign for BitMap {
-    fn bitor_assign(&mut self, rhs: Self) {
-        *self = *self | rhs;
+    fn set_rank(&mut self, index: usize) -> bool {
+        self.remaining_players -= 1;
+        self.ranking[index] = self.remaining_players;
+        self.remaining_players == 1
     }
 }
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy, Default)]
@@ -242,41 +237,19 @@ impl TronPlayer {
     }
 }
 impl GamePlayer for TronPlayer {}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-struct TronOutcome {
-    remaining_players: u32,
-    ranking: Four<u32>,
-}
-impl TronOutcome {
-    fn new(num_players: usize) -> Self {
-        let mut new = Self {
-            remaining_players: num_players as u32,
-            ranking: Four::init(num_players as u32 - 1, num_players),
-        };
-        for i in 0..num_players {
-            new.ranking[i] = 0;
-        }
-        new
-    }
-    fn set_rank(&mut self, index: usize) -> bool {
-        self.remaining_players -= 1;
-        self.ranking[index] = self.remaining_players;
-        self.remaining_players == 1
-    }
-}
 #[derive(Debug, Clone, Copy, Default)]
 struct TronScore {
-    score: [f32; 4],
+    score: Four<f32>,
 }
 impl From<TronOutcome> for TronScore {
     fn from(value: TronOutcome) -> Self {
-        let mut ts = Self::default();
+        let mut score: Four<f32> = Four::init(0.0, value.ranking.len());
         let worst_rank = (value.ranking.len() - 1) as f32;
         for (i, rank) in value.ranking.iter().enumerate() {
-            let score = (worst_rank - *rank as f32) / worst_rank;
-            ts.score[i] = score;
+            let s = (worst_rank - *rank as f32) / worst_rank;
+            score[i] = s;
         }
-        ts
+        TronScore { score }
     }
 }
 impl<G> SimulationScore<G> for TronScore
@@ -287,6 +260,70 @@ where
         self.score[player.0]
     }
 }
+use std::ops::BitOr;
+use std::ops::BitOrAssign;
+const COLUMNS: usize = 30;
+const ROWS: usize = 20;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+struct BitMap {
+    map: MyArray<u32, ROWS>,
+}
+impl BitMap {
+    fn new() -> Self {
+        Self {
+            map: MyArray::init(0, ROWS),
+        }
+    }
+    fn new_free() -> Self {
+        Self {
+            map: MyArray::init(0b11111_11111_11111_11111_11111_11111, ROWS),
+        }
+    }
+    fn is_free(&self, pos: Point) -> bool {
+        if !BitMap::is_valid_point(pos) {
+            return false;
+        }
+        self.map[pos.y as usize] & 1 << pos.x != 0
+    }
+    fn set_bit(&mut self, pos: Point) {
+        if BitMap::is_valid_point(pos) {
+            self.map[pos.y as usize] |= 1 << pos.x;
+        }
+    }
+    fn unset_bit(&mut self, pos: Point) {
+        if BitMap::is_valid_point(pos) {
+            self.map[pos.y as usize] &= !(1 << pos.x);
+        }
+    }
+    fn is_all_zero(&self) -> bool {
+        self.map.iter().all(|l| *l == 0)
+    }
+    fn count_ones(&self) -> u32 {
+        self.map.iter().map(|l| l.count_ones()).sum()
+    }
+    fn is_valid_point(pos: Point) -> bool {
+        pos.x >= 0 && pos.x < COLUMNS as i64 && pos.y >= 0 && pos.y < ROWS as i64
+    }
+}
+impl BitOr for BitMap {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self::Output {
+        BitMap {
+            map: self
+                .map
+                .iter()
+                .zip(rhs.map.iter())
+                .map(|(s, r)| s | r)
+                .collect(),
+        }
+    }
+}
+impl BitOrAssign for BitMap {
+    fn bitor_assign(&mut self, rhs: Self) {
+        *self = *self | rhs;
+    }
+}
+type Four<T> = MyArray<T, 4>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 struct TronState {
     free: BitMap,
@@ -350,6 +387,60 @@ impl TronState {
             let n = pos.add(c);
             self.free.is_free(n).then_some((c, n))
         })
+    }
+    fn flood_fill(&self, single_player: Option<TronPlayer>) -> Four<BitMap> {
+        let (player_list, mut player) = if let Some(sp) = single_player {
+            assert!(self.player_list[sp.0]);
+            let mut pl: Four<bool> = Four::init(false, self.player_list.len());
+            pl[sp.0] = true;
+            (pl, sp)
+        } else {
+            (self.player_list, self.current_player)
+        };
+        let mut front: Four<BitMap> = Four::init(BitMap::new(), player_list.len());
+        for (index, head) in self
+            .heads
+            .iter()
+            .zip(player_list.iter())
+            .enumerate()
+            .filter_map(|(i, (h, p))| p.then_some((i, *h)))
+        {
+            front[index].set_bit(head);
+        }
+        let mut owned: Four<BitMap> = Four::init(BitMap::new(), player_list.len());
+        let mut assigned = BitMap::new();
+        while front.iter().any(|f| !f.is_all_zero()) {
+            if front[player.0].is_all_zero() {
+                player = player.next_player(player_list);
+                continue;
+            }
+            let mut neighbors = BitMap::new();
+            let mut new = BitMap::new();
+            for row in 0..ROWS {
+                if row == 0 {
+                    neighbors.map[row] = (front[player.0].map[row] << 1)
+                        | (front[player.0].map[row] >> 1)
+                        | front[player.0].map[row + 1];
+                } else if row == ROWS - 1 {
+                    neighbors.map[row] = (front[player.0].map[row] << 1)
+                        | (front[player.0].map[row] >> 1)
+                        | front[player.0].map[row - 1];
+                } else {
+                    neighbors.map[row] = (front[player.0].map[row] << 1)
+                        | (front[player.0].map[row] >> 1)
+                        | front[player.0].map[row + 1]
+                        | front[player.0].map[row - 1];
+                }
+                new.map[row] = neighbors.map[row] & self.free.map[row] & !assigned.map[row];
+            }
+            front[player.0] = new;
+            owned[player.0] |= new;
+            assigned |= new;
+            if single_player.is_none() {
+                player = player.next_player(player_list);
+            }
+        }
+        owned
     }
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -534,6 +625,7 @@ struct BaseConfig<Player: GamePlayer> {
     exploration_boost: HashMap<Player, f32>,
     progressive_widening_constant: f32,
     progressive_widening_exponent: f32,
+    early_cut_off_turn: usize,
     early_cut_off_depth: usize,
 }
 impl<Player: GamePlayer> Default for BaseConfig<Player> {
@@ -543,6 +635,7 @@ impl<Player: GamePlayer> Default for BaseConfig<Player> {
             exploration_boost: HashMap::new(),
             progressive_widening_constant: 2.0,
             progressive_widening_exponent: 0.5,
+            early_cut_off_turn: 1,
             early_cut_off_depth: 20,
         }
     }
@@ -557,21 +650,31 @@ impl<Player: GamePlayer> MCTSConfig<Player> for BaseConfig<Player> {
     fn progressive_widening_exponent(&self) -> f32 {
         self.progressive_widening_exponent
     }
+    fn early_cut_off_turn(&self) -> usize {
+        self.early_cut_off_turn
+    }
+    fn early_cut_off_depth(&self) -> usize {
+        self.early_cut_off_depth
+    }
 }
 use rand::prelude::SliceRandom;
 use rand::rng;
 #[derive(Clone)]
-struct ProgressiveWidening<G, Config>
+struct HeuristicProgressiveWidening<G, S, H, Config>
 where
     G: MCTSGame,
+    S: SimulationScore<G>,
+    H: Heuristic<G, S>,
     Config: MCTSConfig<G::Player>,
 {
-    unexpanded_moves: Option<Vec<G::Move>>,
-    phantom: std::marker::PhantomData<Config>,
+    unexpanded_moves: Option<Vec<(f32, G::Move)>>,
+    phantom: std::marker::PhantomData<(S, H, Config)>,
 }
-impl<G, Config> Default for ProgressiveWidening<G, Config>
+impl<G, S, H, Config> Default for HeuristicProgressiveWidening<G, S, H, Config>
 where
     G: MCTSGame,
+    S: SimulationScore<G>,
+    H: Heuristic<G, S>,
     Config: MCTSConfig<G::Player>,
 {
     fn default() -> Self {
@@ -581,9 +684,11 @@ where
         }
     }
 }
-impl<G, Config> ProgressiveWidening<G, Config>
+impl<G, S, H, Config> HeuristicProgressiveWidening<G, S, H, Config>
 where
     G: MCTSGame,
+    S: SimulationScore<G>,
+    H: Heuristic<G, S>,
     Config: MCTSConfig<G::Player>,
 {
     fn allowed_children(visits: usize, mcts_config: &Config) -> usize {
@@ -595,8 +700,15 @@ where
             .floor() as usize
         }
     }
+    fn threshold(visits: usize, heuristic_config: &H::Config) -> f32 {
+        heuristic_config.progressive_widening_initial_threshold()
+            * heuristic_config
+                .progressive_widening_decay_rate()
+                .powi(visits as i32)
+    }
 }
-impl<G, S, H, Config> ExpansionPolicy<G, S, H, Config> for ProgressiveWidening<G, Config>
+impl<G, S, H, Config> ExpansionPolicy<G, S, H, Config>
+    for HeuristicProgressiveWidening<G, S, H, Config>
 where
     G: MCTSGame,
     S: SimulationScore<G>,
@@ -608,11 +720,12 @@ where
         visits: usize,
         num_children: usize,
         mcts_config: &Config,
-        _heuristic_config: &H::Config,
+        heuristic_config: &H::Config,
     ) -> bool {
+        let threshold = Self::threshold(visits, heuristic_config);
         if let Some(moves) = &self.unexpanded_moves
             && num_children < Self::allowed_children(visits, mcts_config)
-            && !moves.is_empty()
+            && moves.iter().any(|(score, _)| *score >= threshold)
         {
             true
         } else {
@@ -621,25 +734,58 @@ where
     }
     fn pop_expandable_move(
         &mut self,
-        _current_turn: usize,
+        current_turn: usize,
         state: &G::State,
         visits: usize,
         num_children: usize,
         force: bool,
         mcts_config: &Config,
-        _heuristic_config: &H::Config,
+        heuristic_config: &H::Config,
     ) -> Option<G::Move> {
-        if let Some(moves) = &mut self.unexpanded_moves {
-            if force || num_children < Self::allowed_children(visits, mcts_config) {
-                moves.pop()
+        if let Some(max_turn) = heuristic_config.max_turn()
+            && current_turn > max_turn
+        {
+            if let Some(moves) = &mut self.unexpanded_moves {
+                if force || num_children < Self::allowed_children(visits, mcts_config) {
+                    moves.pop().map(|(_, m)| m)
+                } else {
+                    None
+                }
+            } else {
+                let mut moves = G::available_moves(state)
+                    .map(|mv| (0.0, mv))
+                    .collect::<Vec<_>>();
+                moves.shuffle(&mut rng());
+                let mv = moves.pop().map(|(_, mv)| mv);
+                self.unexpanded_moves = Some(moves);
+                mv
+            }
+        } else if let Some(moves) = &mut self.unexpanded_moves {
+            let threshold = Self::threshold(visits, heuristic_config);
+            if force
+                || (num_children < Self::allowed_children(visits, mcts_config)
+                    && moves.iter().any(|(score, _)| *score >= threshold))
+            {
+                moves.pop().map(|(_, m)| m)
             } else {
                 None
             }
         } else {
-            let mut moves = G::available_moves(state).collect::<Vec<_>>();
-            moves.shuffle(&mut rng());
-            let mv = moves.pop();
-            self.unexpanded_moves = Some(moves);
+            let mut heuristic_moves = G::available_moves(state)
+                .map(|mv| {
+                    (
+                        H::evaluate_move(state, &mv, heuristic_config)
+                            .get_player_score(G::current_player(state)),
+                        mv,
+                    )
+                })
+                .collect::<Vec<_>>();
+            heuristic_moves.shuffle(&mut rng());
+            heuristic_moves.sort_unstable_by(|a, b| {
+                a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            let mv = heuristic_moves.pop().map(|(_, m)| m);
+            self.unexpanded_moves = Some(heuristic_moves);
             mv
         }
     }
@@ -673,14 +819,42 @@ where
     }
 }
 #[derive(Clone)]
-struct DefaultSimulationPolicy {}
-impl<G, S, H, Config> SimulationPolicy<G, S, H, Config> for DefaultSimulationPolicy
+struct HeuristicCutoff {}
+impl<G, S, H, Config> SimulationPolicy<G, S, H, Config> for HeuristicCutoff
 where
     G: MCTSGame,
     S: SimulationScore<G>,
     H: Heuristic<G, S>,
     Config: MCTSConfig<G::Player>,
 {
+    fn should_cutoff(
+        current_turn: usize,
+        state: &G::State,
+        depth: usize,
+        mcts_config: &Config,
+        heuristic_config: &H::Config,
+    ) -> Option<S> {
+        if depth.is_multiple_of(mcts_config.early_cut_off_turn().min(1)) {
+            if let Some(max_turn) = heuristic_config.max_turn()
+                && current_turn > max_turn
+            {
+                None
+            } else {
+                let heuristic = H::evaluate_state(state, heuristic_config);
+                let previous_player_score = heuristic.get_player_score(G::previous_player(state));
+                if depth >= mcts_config.early_cut_off_depth()
+                    || previous_player_score <= heuristic_config.early_cut_off_lower_bound()
+                    || previous_player_score >= heuristic_config.early_cut_off_upper_bound()
+                {
+                    Some(heuristic)
+                } else {
+                    None
+                }
+            }
+        } else {
+            None
+        }
+    }
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct NoSolver {}
@@ -710,11 +884,41 @@ where
         dynamic_c * ((parent_visits as f32).ln() / visits as f32).sqrt()
     }
 }
-#[derive(Clone)]
-struct NoHeuristic {}
-impl HeuristicConfig for NoHeuristic {}
-impl<G: MCTSGame, S: SimulationScore<G>> Heuristic<G, S> for NoHeuristic {
-    type Config = Self;
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct BaseHeuristicConfig {
+    progressive_widening_initial_threshold: f32,
+    progressive_widening_decay_rate: f32,
+    early_cut_off_lower_bound: f32,
+    early_cut_off_upper_bound: f32,
+    max_turn: Option<usize>,
+}
+impl Default for BaseHeuristicConfig {
+    fn default() -> Self {
+        BaseHeuristicConfig {
+            progressive_widening_initial_threshold: 0.8,
+            progressive_widening_decay_rate: 0.95,
+            early_cut_off_lower_bound: 0.05,
+            early_cut_off_upper_bound: 0.95,
+            max_turn: None,
+        }
+    }
+}
+impl HeuristicConfig for BaseHeuristicConfig {
+    fn progressive_widening_initial_threshold(&self) -> f32 {
+        self.progressive_widening_initial_threshold
+    }
+    fn progressive_widening_decay_rate(&self) -> f32 {
+        self.progressive_widening_decay_rate
+    }
+    fn early_cut_off_lower_bound(&self) -> f32 {
+        self.early_cut_off_lower_bound
+    }
+    fn early_cut_off_upper_bound(&self) -> f32 {
+        self.early_cut_off_upper_bound
+    }
+    fn max_turn(&self) -> Option<usize> {
+        self.max_turn
+    }
 }
 #[derive(Clone)]
 struct TranspositionHashMap<State, ID>
@@ -967,7 +1171,6 @@ where
         Some(self.visits)
     }
 }
-use rand::prelude::IteratorRandom;
 #[derive(Clone, Copy)]
 struct PlainMCTS<G, H, MC, UP, EP, SP, SS, MP, SO>
 where
@@ -1137,9 +1340,14 @@ where
                     }
                     current_state = G::apply_move(
                         &current_state,
-                        &G::available_moves(&current_state)
-                            .choose(&mut rng())
-                            .expect("No available moves"),
+                        &SP::select_move(
+                            current_turn,
+                            &current_state,
+                            depth,
+                            &self.mcts_config,
+                            &self.heuristic_config,
+                        )
+                        .expect("No available moves"),
                     );
                     depth += 1;
                     if let Some(outcome) = G::evaluate(&current_state) {
@@ -1694,6 +1902,12 @@ trait MCTSConfig<Player: GamePlayer>: Clone + Sync + Send {
     fn progressive_widening_exponent(&self) -> f32 {
         0.5
     }
+    fn early_cut_off_turn(&self) -> usize {
+        1
+    }
+    fn early_cut_off_depth(&self) -> usize {
+        20
+    }
 }
 trait SimulationScore<G: MCTSGame>:
     Sized + Clone + Copy + Default + Sync + Send + From<G::Outcome>
@@ -1721,6 +1935,7 @@ trait MCTSAlgo<G: MCTSGame, H: Heuristic<G, Self::Score>>: Sized + Clone + Sync 
     ) -> Option<G::Outcome>;
     fn select_move<'a>(&'a self, tree: &'a mut impl MCTSTree<G, H, Self>) -> (&'a G::Move, f32);
 }
+use rand::prelude::IteratorRandom;
 trait UCTPolicy<G: MCTSGame, Config: MCTSConfig<G::Player>>: Clone + Sync + Send {
     fn exploitation_score(accumulated_value: f32, visits: usize) -> f32 {
         if visits == 0 {
@@ -1785,6 +2000,15 @@ trait SimulationPolicy<
     ) -> Option<S> {
         None
     }
+    fn select_move(
+        _current_turn: usize,
+        state: &G::State,
+        _depth: usize,
+        _mcts_config: &Config,
+        _heuristic_config: &H::Config,
+    ) -> Option<G::Move> {
+        G::available_moves(state).choose(&mut rng())
+    }
 }
 #[derive(Clone, Copy)]
 struct MoveStats {
@@ -1834,9 +2058,27 @@ trait MCTSGame: Sized + Clone + Sync + Send {
 }
 use std::hash::Hash;
 trait GamePlayer: PartialEq + Eq + Hash + Clone + Copy + Sync + Send {}
-trait HeuristicConfig {}
+trait HeuristicConfig {
+    fn progressive_widening_initial_threshold(&self) -> f32 {
+        0.8
+    }
+    fn progressive_widening_decay_rate(&self) -> f32 {
+        0.95
+    }
+    fn early_cut_off_upper_bound(&self) -> f32 {
+        0.05
+    }
+    fn early_cut_off_lower_bound(&self) -> f32 {
+        0.95
+    }
+    fn max_turn(&self) -> Option<usize> {
+        None
+    }
+}
 trait Heuristic<G: MCTSGame, S: SimulationScore<G>>: Clone + Sync + Send {
     type Config: HeuristicConfig + Clone + Sync + Send;
+    fn evaluate_state(state: &G::State, heuristic_config: &Self::Config) -> S;
+    fn evaluate_move(state: &G::State, mv: &G::Move, heuristic_config: &Self::Config) -> S;
 }
 trait TranspositionTable<State, ID>: Clone + Sync + Send {
     fn new(expected_num_nodes: usize) -> Self;

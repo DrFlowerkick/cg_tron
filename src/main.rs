@@ -1,7 +1,7 @@
 use my_lib::my_mcts::{
-    BaseConfig, DefaultSimulationPolicy, DynamicC, HybridWithScoreCache, MCTSAlgo, MCTSGame,
-    MostVisitedAndMaxMean, NoHeuristic, NoSolver, PlainMCTS, PlainTTHashMap, PlainTree,
-    ProgressiveWidening, PruneToRoot, TreeSize,
+    BaseConfig, BaseHeuristicConfig, DynamicC, HeuristicCutoff, HeuristicProgressiveWidening,
+    HybridWithScoreCache, MCTSAlgo, MCTSGame, MostVisitedAndMaxMean, NoSolver, PlainMCTS,
+    PlainTTHashMap, PlainTree, PruneToRoot, TreeSize,
 };
 use my_lib::{my_compass::Compass, my_geometry::my_point::Point};
 
@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cg_tron::{Four, TronMCTSGame, TronPlayer, TronScore, TronState};
+use cg_tron::{Four, TronHeuristic, TronMCTSGame, TronPlayer, TronScore, TronState};
 
 macro_rules! parse_input {
     ($x:expr, $t:ident) => {
@@ -59,23 +59,28 @@ fn main() {
     let expected_num_nodes = 400_000;
     type TronMCTS = PlainMCTS<
         TronMCTSGame,
-        NoHeuristic,
+        TronHeuristic,
         BaseConfig<TronPlayer>,
         DynamicC,
-        ProgressiveWidening<TronMCTSGame, BaseConfig<TronPlayer>>,
-        DefaultSimulationPolicy,
+        HeuristicProgressiveWidening<
+            TronMCTSGame,
+            TronScore,
+            TronHeuristic,
+            BaseConfig<TronPlayer>,
+        >,
+        HeuristicCutoff,
         TronScore,
         MostVisitedAndMaxMean,
         NoSolver,
     >;
     type TronTree = PlainTree<
         TronMCTSGame,
-        NoHeuristic,
+        TronHeuristic,
         TronMCTS,
         HybridWithScoreCache,
         PlainTTHashMap<TronState>,
     >;
-    let mcts_tron = TronMCTS::new(BaseConfig::default(), NoHeuristic {});
+    let mcts_tron = TronMCTS::new(BaseConfig::default(), BaseHeuristicConfig::default());
     let mut mcts_tron_tree = TronTree::new(expected_num_nodes);
 
     let mut game_data = TronState::default();

@@ -1,162 +1,22 @@
 // game specific code
 
+mod config;
+mod heuristic;
+mod outcome;
+mod player;
+mod score;
+mod utils;
+
+pub use heuristic::*;
 use my_lib::{
-    my_array::MyArray,
-    my_compass::Compass,
-    my_geometry::my_point::Point,
-    my_mcts::{GamePlayer, MCTSGame, SimulationScore},
+    my_array::MyArray, my_compass::Compass, my_geometry::my_point::Point, my_mcts::MCTSGame,
 };
-use std::ops::{BitOr, BitOrAssign};
+pub use outcome::*;
+pub use player::*;
+pub use score::*;
+pub use utils::*;
 
 pub type Four<T> = MyArray<T, 4>;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-struct BitMap {
-    map: MyArray<u32, 20>,
-}
-
-impl BitMap {
-    fn new() -> Self {
-        Self {
-            map: MyArray::init(0, 20),
-        }
-    }
-    fn new_free() -> Self {
-        Self {
-            map: MyArray::init(0b11111_11111_11111_11111_11111_11111, 20),
-        }
-    }
-    fn is_free(&self, pos: Point) -> bool {
-        if !BitMap::is_valid_point(pos) {
-            return false;
-        }
-        self.map[pos.y as usize] & 1 << pos.x != 0
-    }
-    fn set_bit(&mut self, pos: Point) {
-        if BitMap::is_valid_point(pos) {
-            self.map[pos.y as usize] |= 1 << pos.x;
-        }
-    }
-    fn unset_bit(&mut self, pos: Point) {
-        if BitMap::is_valid_point(pos) {
-            self.map[pos.y as usize] &= !(1 << pos.x);
-        }
-    }
-
-    fn is_valid_point(pos: Point) -> bool {
-        pos.x >= 0 && pos.x < 30 && pos.y >= 0 && pos.y < 20
-    }
-}
-
-impl BitOr for BitMap {
-    type Output = Self;
-
-    fn bitor(self, rhs: Self) -> Self::Output {
-        BitMap {
-            map: self
-                .map
-                .iter()
-                .zip(rhs.map.iter())
-                .map(|(s, r)| s | r)
-                .collect(),
-        }
-    }
-}
-
-impl BitOrAssign for BitMap {
-    fn bitor_assign(&mut self, rhs: Self) {
-        *self = *self | rhs;
-    }
-}
-
-#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy, Default)]
-pub struct TronPlayer(usize);
-
-impl TronPlayer {
-    pub fn new(index: usize) -> Self {
-        Self(index)
-    }
-    pub fn next_player(&self, player_list: Four<bool>) -> Self {
-        let mut index = self.0;
-        loop {
-            index = if index == player_list.len() - 1 {
-                0
-            } else {
-                index + 1
-            };
-            if player_list[index] {
-                return Self(index);
-            }
-        }
-    }
-    pub fn previous_player(&self, player_list: Four<bool>) -> Self {
-        let mut index = self.0;
-        loop {
-            index = if index == 0 {
-                player_list.len() - 1
-            } else {
-                index - 1
-            };
-            if player_list[index] {
-                return Self(index);
-            }
-        }
-    }
-}
-
-impl GamePlayer for TronPlayer {}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct TronOutcome {
-    remaining_players: u32,
-    ranking: Four<u32>,
-}
-
-impl TronOutcome {
-    pub fn new(num_players: usize) -> Self {
-        let mut new = Self {
-            remaining_players: num_players as u32,
-            ranking: Four::init(num_players as u32 - 1, num_players),
-        };
-        for i in 0..num_players {
-            new.ranking[i] = 0;
-        }
-        new
-    }
-    pub fn set_rank(&mut self, index: usize) -> bool {
-        // set rank of player before you set player dead!
-        self.remaining_players -= 1;
-        self.ranking[index] = self.remaining_players;
-        // final ranking?
-        self.remaining_players == 1
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct TronScore {
-    score: [f32; 4],
-}
-
-impl From<TronOutcome> for TronScore {
-    fn from(value: TronOutcome) -> Self {
-        let mut ts = Self::default();
-        let worst_rank = (value.ranking.len() - 1) as f32;
-        for (i, rank) in value.ranking.iter().enumerate() {
-            let score = (worst_rank - *rank as f32) / worst_rank;
-            ts.score[i] = score;
-        }
-        ts
-    }
-}
-
-impl<G> SimulationScore<G> for TronScore
-where
-    G: MCTSGame<Player = TronPlayer, Outcome = TronOutcome>,
-{
-    fn get_player_score(&self, player: G::Player) -> f32 {
-        self.score[player.0]
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct TronState {
@@ -239,6 +99,62 @@ impl TronState {
             let n = pos.add(c);
             self.free.is_free(n).then_some((c, n))
         })
+    }
+    fn flood_fill(&self, single_player: Option<TronPlayer>) -> Four<BitMap> {
+        let (player_list, mut player) = if let Some(sp) = single_player {
+            // single_player mut be living player in player_list
+            assert!(self.player_list[sp.0]);
+            let mut pl: Four<bool> = Four::init(false, self.player_list.len());
+            pl[sp.0] = true;
+            (pl, sp)
+        } else {
+            (self.player_list, self.current_player)
+        };
+        let mut front: Four<BitMap> = Four::init(BitMap::new(), player_list.len());
+        for (index, head) in self
+            .heads
+            .iter()
+            .zip(player_list.iter())
+            .enumerate()
+            .filter_map(|(i, (h, p))| p.then_some((i, *h)))
+        {
+            front[index].set_bit(head);
+        }
+        let mut owned: Four<BitMap> = Four::init(BitMap::new(), player_list.len());
+        let mut assigned = BitMap::new();
+
+        while front.iter().any(|f| !f.is_all_zero()) {
+            if front[player.0].is_all_zero() {
+                player = player.next_player(player_list);
+                continue;
+            }
+            let mut neighbors = BitMap::new();
+            let mut new = BitMap::new();
+            for row in 0..ROWS {
+                if row == 0 {
+                    neighbors.map[row] = (front[player.0].map[row] << 1)
+                        | (front[player.0].map[row] >> 1)
+                        | front[player.0].map[row + 1];
+                } else if row == ROWS - 1 {
+                    neighbors.map[row] = (front[player.0].map[row] << 1)
+                        | (front[player.0].map[row] >> 1)
+                        | front[player.0].map[row - 1];
+                } else {
+                    neighbors.map[row] = (front[player.0].map[row] << 1)
+                        | (front[player.0].map[row] >> 1)
+                        | front[player.0].map[row + 1]
+                        | front[player.0].map[row - 1];
+                }
+                new.map[row] = neighbors.map[row] & self.free.map[row] & !assigned.map[row];
+            }
+            front[player.0] = new;
+            owned[player.0] |= new;
+            assigned |= new;
+            if single_player.is_none() {
+                player = player.next_player(player_list);
+            }
+        }
+        owned
     }
 }
 
