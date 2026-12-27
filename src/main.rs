@@ -1,7 +1,7 @@
 use my_lib::my_mcts::{
-    BaseConfig, BaseHeuristicConfig, DynamicC, HeuristicCutoff, HeuristicProgressiveWidening,
-    HybridWithScoreCache, MCTSAlgo, MCTSGame, MostVisitedAndMaxMean, NoSolver, PlainMCTS,
-    PlainTTHashMap, PlainTree, PruneToRoot, TreeSize,
+    BaseConfig, BaseHeuristicConfig, DynamicC, HeuristicProgressiveWidening, HybridWithScoreCache,
+    MCTSAlgo, MCTSGame, MostVisitedAndMaxMean, NoSolver, PlainMCTS, PlainTTHashMap, PlainTree,
+    PruneToRoot, TreeSize,
 };
 use my_lib::{my_compass::Compass, my_geometry::my_point::Point};
 
@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cg_tron::{Four, TronHeuristic, TronMCTSGame, TronPlayer, TronScore, TronState};
+use cg_tron::{Four, SimFloodScore, TronGame, TronHeuristic, TronPlayer, TronScore, TronState};
 
 macro_rules! parse_input {
     ($x:expr, $t:ident) => {
@@ -58,23 +58,18 @@ fn main() {
     // prepare mcts
     let expected_num_nodes = 400_000;
     type TronMCTS = PlainMCTS<
-        TronMCTSGame,
+        TronGame,
         TronHeuristic,
         BaseConfig<TronPlayer>,
         DynamicC,
-        HeuristicProgressiveWidening<
-            TronMCTSGame,
-            TronScore,
-            TronHeuristic,
-            BaseConfig<TronPlayer>,
-        >,
-        HeuristicCutoff,
+        HeuristicProgressiveWidening<TronGame, TronScore, TronHeuristic, BaseConfig<TronPlayer>>,
+        SimFloodScore,
         TronScore,
         MostVisitedAndMaxMean,
         NoSolver,
     >;
     type TronTree = PlainTree<
-        TronMCTSGame,
+        TronGame,
         TronHeuristic,
         TronMCTS,
         HybridWithScoreCache,
@@ -146,7 +141,7 @@ fn main() {
                     // select my move and send it to codingame
                     let (selected_move, win_probability) =
                         mcts_tron.select_move(&mut mcts_tron_tree);
-                    game_data = TronMCTSGame::apply_move(&game_data, selected_move);
+                    game_data = TronGame::apply_move(&game_data, selected_move);
                     // send output to codingame engine
                     println!(
                         "{}",

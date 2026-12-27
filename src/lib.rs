@@ -5,7 +5,10 @@ mod heuristic;
 mod outcome;
 mod player;
 mod score;
+mod simulation;
 mod utils;
+
+use std::hash::Hash;
 
 pub use heuristic::*;
 use my_lib::{
@@ -14,11 +17,13 @@ use my_lib::{
 pub use outcome::*;
 pub use player::*;
 pub use score::*;
+pub use simulation::*;
 pub use utils::*;
 
 pub type Four<T> = MyArray<T, 4>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+// ToDo: add flood_score to state and check out, how to
+#[derive(Debug, Clone, Copy, Default)]
 pub struct TronState {
     free: BitMap,
     tracks: Four<BitMap>,
@@ -27,6 +32,35 @@ pub struct TronState {
     current_player: TronPlayer,
     previous_player: TronPlayer,
     outcome: TronOutcome,
+    flood_region: Four<BitMap>,
+    flood_moves: Four<u32>,
+    flood_score: TronScore,
+}
+
+impl PartialEq for TronState {
+    fn eq(&self, other: &Self) -> bool {
+        self.free == other.free
+            && self.tracks == other.tracks
+            && self.heads == other.heads
+            && self.player_list == other.player_list
+            && self.current_player == other.current_player
+            && self.previous_player == other.previous_player
+            && self.outcome == other.outcome
+    }
+}
+
+impl Eq for TronState {}
+
+impl Hash for TronState {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.free.hash(state);
+        self.tracks.hash(state);
+        self.heads.hash(state);
+        self.player_list.hash(state);
+        self.current_player.hash(state);
+        self.previous_player.hash(state);
+        self.outcome.hash(state);
+    }
 }
 
 impl TronState {
@@ -57,7 +91,7 @@ impl TronState {
         // init outcome
         let outcome = TronOutcome::new(num_players);
 
-        Self {
+        let mut out = Self {
             free,
             tracks,
             heads,
@@ -65,7 +99,14 @@ impl TronState {
             current_player,
             previous_player,
             outcome,
-        }
+            flood_region: Four::init(BitMap::new(), num_players),
+            flood_moves: Four::init(0, num_players),
+            flood_score: TronScore {
+                score: Four::init(0.0, num_players),
+            },
+        };
+        out.update_flood_state();
+        out
     }
     pub fn update_state(&mut self, my_index: usize, heads: Four<Point>) {
         // set players
@@ -88,6 +129,7 @@ impl TronState {
             }
             player = player.next_player(self.player_list);
         }
+        self.update_flood_state();
     }
     fn set_player_dead(&mut self, player: TronPlayer) {
         self.free |= self.tracks[player.0];
@@ -100,7 +142,11 @@ impl TronState {
             self.free.is_free(n).then_some((c, n))
         })
     }
-    fn flood_fill(&self, single_player: Option<TronPlayer>) -> Four<BitMap> {
+    fn flood_fill(
+        &self,
+        single_player: Option<TronPlayer>,
+        conflict: Option<BitMap>,
+    ) -> Option<Four<BitMap>> {
         let (player_list, mut player) = if let Some(sp) = single_player {
             // single_player mut be living player in player_list
             assert!(self.player_list[sp.0]);
@@ -109,6 +155,11 @@ impl TronState {
             (pl, sp)
         } else {
             (self.player_list, self.current_player)
+        };
+        let conflict = if let Some(c) = conflict {
+            c
+        } else {
+            BitMap::new()
         };
         let mut front: Four<BitMap> = Four::init(BitMap::new(), player_list.len());
         for (index, head) in self
@@ -146,6 +197,9 @@ impl TronState {
                         | front[player.0].map[row - 1];
                 }
                 new.map[row] = neighbors.map[row] & self.free.map[row] & !assigned.map[row];
+                if new.map[row] & conflict.map[row] > 1 {
+                    return None;
+                }
             }
             front[player.0] = new;
             owned[player.0] |= new;
@@ -154,14 +208,61 @@ impl TronState {
                 player = player.next_player(player_list);
             }
         }
-        owned
+        Some(owned)
+    }
+    fn update_flood_state(&mut self) {
+        self.flood_region = self.flood_fill(None, None).unwrap();
+        self.flood_moves = self
+            .flood_region
+            .iter()
+            .zip(self.heads.iter())
+            .map(|(r, h)| r.approximate_moves(*h))
+            .collect();
+
+        // ToDo: move k to config!
+        let k = 5.0;
+        let living = self.player_list.iter().filter(|&&l| l).count() as f32;
+
+        // Effective steps: order of moves from current player.
+        // Later moving players win draws of moves -> small bonus
+        let mut eff: Four<f32> = Four::init(0.0, self.flood_moves.len());
+        let mut pos = 0;
+        for s in 0..self.flood_moves.len() {
+            let p = (self.current_player.0 + s) % self.flood_moves.len();
+            if self.player_list[p] {
+                eff[p] = self.flood_moves[p] as f32 + 0.5 * pos as f32 / living;
+                pos += 1;
+            }
+        }
+
+        let duel = |moves_i: f32, moves_j: f32, k: f32| -> f32 {
+            // 0..1, 0.5 would be both identical, which does not happen because of small bonus
+            let r = moves_i / (moves_i + moves_j);
+            // Sigmoid
+            1.0 / (1.0 + (-k * (r - 0.5)).exp())
+        };
+
+        for i in 0..self.flood_moves.len() {
+            if !self.player_list[i] {
+                continue;
+            }
+            let mut sum = 0.0;
+            let mut count = 0;
+            for j in 0..self.flood_moves.len() {
+                if j != i && self.player_list[j] {
+                    sum += duel(eff[i], eff[j], k);
+                    count += 1;
+                }
+            }
+            self.flood_score.score[i] = if count == 0 { 1.0 } else { sum / count as f32 };
+        }
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct TronMCTSGame {}
+pub struct TronGame {}
 
-impl MCTSGame for TronMCTSGame {
+impl MCTSGame for TronGame {
     type State = TronState;
     type Move = Compass;
     type Player = TronPlayer;
@@ -193,6 +294,7 @@ impl MCTSGame for TronMCTSGame {
         next_state.current_player = next_state
             .current_player
             .next_player(next_state.player_list);
+        next_state.update_flood_state();
         next_state
     }
 

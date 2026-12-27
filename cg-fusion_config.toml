@@ -51,9 +51,8 @@
 [impl_items]
 include = [
     "add@impl Point",
-    "allowed_children@impl<G,S,H,Config> HeuristicProgressiveWidening<G,S,H,Config> whereG:MCTSGame,S:SimulationScore<G>,H:Heuristic<G,S>,Config:MCTSConfig<G::Player>,",
+    "approximate_moves",
     "count_ones@impl BitMap",
-    "flood_fill",
     "get_parent_id",
     "get_win_probability",
     "into_iter@impl<G,H,A,T> BfsWalker<G,H,A,T> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,T:MCTSTree<G,H,A>,T::NodeID:std::hash::Hash,",
@@ -73,7 +72,6 @@ include = [
     "set_bit",
     "set_player_dead",
     "set_rank",
-    "threshold",
     "update_state"
 ]
 exclude = [
@@ -88,15 +86,19 @@ include = [
     "impl BitOr for BitMap",
     "impl BitOrAssign for BitMap",
     "impl Default for BaseHeuristicConfig",
+    "impl Eq for TronState",
     "impl From<(i64,i64)> for Point",
     "impl From<Compass> for Point",
     "impl From<Point> for Compass",
     "impl From<TronOutcome> for TronScore",
     "impl GamePlayer for TronPlayer",
-    "impl Heuristic<TronMCTSGame,TronScore> for TronHeuristic",
+    "impl Hash for TronState",
+    "impl Heuristic<TronGame,TronScore> for TronHeuristic",
     "impl HeuristicConfig for BaseHeuristicConfig",
     "impl MoveStats",
+    "impl PartialEq for TronState",
     "impl PlainPathNode",
+    "impl SimulationPolicy<TronGame,TronScore,TronHeuristic,BaseConfig<TronPlayer>> for SimUseHeuristic",
     "impl<'a,G,H,A,T> Iterator for BfsIterator<'a,G,H,A,T> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,T:MCTSTree<G,H,A>,T::NodeID:std::hash::Hash,",
     "impl<G,Config> UCTPolicy<G,Config> for DynamicC whereG:MCTSGame,Config:MCTSConfig<G::Player>,",
     "impl<G,H,A,T> BfsWalker<G,H,A,T> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,T:MCTSTree<G,H,A>,T::NodeID:std::hash::Hash,",

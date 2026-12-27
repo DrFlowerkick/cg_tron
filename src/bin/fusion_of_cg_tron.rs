@@ -43,23 +43,18 @@ fn main() {
     });
     let expected_num_nodes = 400_000;
     type TronMCTS = PlainMCTS<
-        TronMCTSGame,
+        TronGame,
         TronHeuristic,
         BaseConfig<TronPlayer>,
         DynamicC,
-        HeuristicProgressiveWidening<
-            TronMCTSGame,
-            TronScore,
-            TronHeuristic,
-            BaseConfig<TronPlayer>,
-        >,
-        HeuristicCutoff,
+        HeuristicProgressiveWidening<TronGame, TronScore, TronHeuristic, BaseConfig<TronPlayer>>,
+        SimUseHeuristic,
         TronScore,
         MostVisitedAndMaxMean,
         NoSolver,
     >;
     type TronTree = PlainTree<
-        TronMCTSGame,
+        TronGame,
         TronHeuristic,
         TronMCTS,
         HybridWithScoreCache,
@@ -115,7 +110,7 @@ fn main() {
                     turn_counter += 1;
                     let (selected_move, win_probability) =
                         mcts_tron.select_move(&mut mcts_tron_tree);
-                    game_data = TronMCTSGame::apply_move(&game_data, selected_move);
+                    game_data = TronGame::apply_move(&game_data, selected_move);
                     println!(
                         "{}",
                         match selected_move {
@@ -159,25 +154,20 @@ fn main() {
 }
 #[derive(Clone)]
 struct TronHeuristic {}
-impl Heuristic<TronMCTSGame, TronScore> for TronHeuristic {
+impl Heuristic<TronGame, TronScore> for TronHeuristic {
     type Config = BaseHeuristicConfig;
     fn evaluate_state(
-        state: &<TronMCTSGame as MCTSGame>::State,
+        state: &<TronGame as MCTSGame>::State,
         _heuristic_config: &Self::Config,
     ) -> TronScore {
-        let owned = state.flood_fill(None);
-        let owned: Four<u32> = owned.iter().map(|bm| bm.count_ones()).collect();
-        let total = owned.iter().sum::<u32>() as f32;
-        TronScore {
-            score: owned.iter().map(|o| *o as f32 / total).collect(),
-        }
+        state.flood_score
     }
     fn evaluate_move(
-        state: &<TronMCTSGame as MCTSGame>::State,
-        mv: &<TronMCTSGame as MCTSGame>::Move,
+        state: &<TronGame as MCTSGame>::State,
+        mv: &<TronGame as MCTSGame>::Move,
         heuristic_config: &Self::Config,
     ) -> TronScore {
-        let new_state = TronMCTSGame::apply_move(state, mv);
+        let new_state = TronGame::apply_move(state, mv);
         TronHeuristic::evaluate_state(&new_state, heuristic_config)
     }
 }
@@ -260,10 +250,27 @@ where
         self.score[player.0]
     }
 }
+#[derive(Clone)]
+struct SimUseHeuristic {}
+impl SimulationPolicy<TronGame, TronScore, TronHeuristic, BaseConfig<TronPlayer>>
+    for SimUseHeuristic
+{
+    fn should_cutoff(
+        _current_turn: usize,
+        state: &TronState,
+        _depth: usize,
+        _mcts_config: &BaseConfig<TronPlayer>,
+        heuristic_config: &BaseHeuristicConfig,
+    ) -> Option<TronScore> {
+        Some(TronHeuristic::evaluate_state(state, heuristic_config))
+    }
+}
 use std::ops::BitOr;
 use std::ops::BitOrAssign;
 const COLUMNS: usize = 30;
 const ROWS: usize = 20;
+const ODD: u32 = 0b01010_10101_01010_10101_01010_10101;
+const EVEN: u32 = 0b10101_01010_10101_01010_10101_01010;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 struct BitMap {
     map: MyArray<u32, ROWS>,
@@ -298,11 +305,31 @@ impl BitMap {
     fn is_all_zero(&self) -> bool {
         self.map.iter().all(|l| *l == 0)
     }
-    fn count_ones(&self) -> u32 {
-        self.map.iter().map(|l| l.count_ones()).sum()
-    }
     fn is_valid_point(pos: Point) -> bool {
         pos.x >= 0 && pos.x < COLUMNS as i64 && pos.y >= 0 && pos.y < ROWS as i64
+    }
+    fn approximate_moves(&self, head: Point) -> u32 {
+        let mut white = 0;
+        let mut black = 0;
+        let mut head_color = false;
+        for (y, row) in self.map.iter().enumerate() {
+            let (white_mask, black_mask) = if y.is_multiple_of(2) {
+                (ODD, EVEN)
+            } else {
+                (EVEN, ODD)
+            };
+            white += (row & white_mask).count_ones();
+            black += (row & black_mask).count_ones();
+            if (y as i64) == head.y {
+                let x_bit = 1 << head.x;
+                head_color = white_mask & x_bit > 1;
+            }
+        }
+        if head_color {
+            (2 * black).min(1 + 2 * white)
+        } else {
+            (2 * white).min(1 + 2 * black)
+        }
     }
 }
 impl BitOr for BitMap {
@@ -324,7 +351,7 @@ impl BitOrAssign for BitMap {
     }
 }
 type Four<T> = MyArray<T, 4>;
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct TronState {
     free: BitMap,
     tracks: Four<BitMap>,
@@ -333,6 +360,32 @@ struct TronState {
     current_player: TronPlayer,
     previous_player: TronPlayer,
     outcome: TronOutcome,
+    flood_region: Four<BitMap>,
+    flood_moves: Four<u32>,
+    flood_score: TronScore,
+}
+impl PartialEq for TronState {
+    fn eq(&self, other: &Self) -> bool {
+        self.free == other.free
+            && self.tracks == other.tracks
+            && self.heads == other.heads
+            && self.player_list == other.player_list
+            && self.current_player == other.current_player
+            && self.previous_player == other.previous_player
+            && self.outcome == other.outcome
+    }
+}
+impl Eq for TronState {}
+impl Hash for TronState {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.free.hash(state);
+        self.tracks.hash(state);
+        self.heads.hash(state);
+        self.player_list.hash(state);
+        self.current_player.hash(state);
+        self.previous_player.hash(state);
+        self.outcome.hash(state);
+    }
 }
 impl TronState {
     fn new(num_players: usize, my_index: usize, tails: Four<Point>, heads: Four<Point>) -> Self {
@@ -348,7 +401,7 @@ impl TronState {
         let current_player = TronPlayer::new(my_index);
         let previous_player = current_player.previous_player(player_list);
         let outcome = TronOutcome::new(num_players);
-        Self {
+        let mut out = Self {
             free,
             tracks,
             heads,
@@ -356,7 +409,14 @@ impl TronState {
             current_player,
             previous_player,
             outcome,
-        }
+            flood_region: Four::init(BitMap::new(), num_players),
+            flood_moves: Four::init(0, num_players),
+            flood_score: TronScore {
+                score: Four::init(0.0, num_players),
+            },
+        };
+        out.update_flood_state();
+        out
     }
     fn update_state(&mut self, my_index: usize, heads: Four<Point>) {
         self.current_player = TronPlayer::new(my_index);
@@ -376,6 +436,7 @@ impl TronState {
             }
             player = player.next_player(self.player_list);
         }
+        self.update_flood_state();
     }
     fn set_player_dead(&mut self, player: TronPlayer) {
         self.free |= self.tracks[player.0];
@@ -388,7 +449,11 @@ impl TronState {
             self.free.is_free(n).then_some((c, n))
         })
     }
-    fn flood_fill(&self, single_player: Option<TronPlayer>) -> Four<BitMap> {
+    fn flood_fill(
+        &self,
+        single_player: Option<TronPlayer>,
+        conflict: Option<BitMap>,
+    ) -> Option<Four<BitMap>> {
         let (player_list, mut player) = if let Some(sp) = single_player {
             assert!(self.player_list[sp.0]);
             let mut pl: Four<bool> = Four::init(false, self.player_list.len());
@@ -396,6 +461,11 @@ impl TronState {
             (pl, sp)
         } else {
             (self.player_list, self.current_player)
+        };
+        let conflict = if let Some(c) = conflict {
+            c
+        } else {
+            BitMap::new()
         };
         let mut front: Four<BitMap> = Four::init(BitMap::new(), player_list.len());
         for (index, head) in self
@@ -432,6 +502,9 @@ impl TronState {
                         | front[player.0].map[row - 1];
                 }
                 new.map[row] = neighbors.map[row] & self.free.map[row] & !assigned.map[row];
+                if new.map[row] & conflict.map[row] > 1 {
+                    return None;
+                }
             }
             front[player.0] = new;
             owned[player.0] |= new;
@@ -440,12 +513,50 @@ impl TronState {
                 player = player.next_player(player_list);
             }
         }
-        owned
+        Some(owned)
+    }
+    fn update_flood_state(&mut self) {
+        self.flood_region = self.flood_fill(None, None).unwrap();
+        self.flood_moves = self
+            .flood_region
+            .iter()
+            .zip(self.heads.iter())
+            .map(|(r, h)| r.approximate_moves(*h))
+            .collect();
+        let k = 5.0;
+        let living = self.player_list.iter().filter(|&&l| l).count() as f32;
+        let mut eff: Four<f32> = Four::init(0.0, self.flood_moves.len());
+        let mut pos = 0;
+        for s in 0..self.flood_moves.len() {
+            let p = (self.current_player.0 + s) % self.flood_moves.len();
+            if self.player_list[p] {
+                eff[p] = self.flood_moves[p] as f32 + 0.5 * pos as f32 / living;
+                pos += 1;
+            }
+        }
+        let duel = |moves_i: f32, moves_j: f32, k: f32| -> f32 {
+            let r = moves_i / (moves_i + moves_j);
+            1.0 / (1.0 + (-k * (r - 0.5)).exp())
+        };
+        for i in 0..self.flood_moves.len() {
+            if !self.player_list[i] {
+                continue;
+            }
+            let mut sum = 0.0;
+            let mut count = 0;
+            for j in 0..self.flood_moves.len() {
+                if j != i && self.player_list[j] {
+                    sum += duel(eff[i], eff[j], k);
+                    count += 1;
+                }
+            }
+            self.flood_score.score[i] = if count == 0 { 1.0 } else { sum / count as f32 };
+        }
     }
 }
 #[derive(Debug, Clone, PartialEq)]
-struct TronMCTSGame {}
-impl MCTSGame for TronMCTSGame {
+struct TronGame {}
+impl MCTSGame for TronGame {
     type State = TronState;
     type Move = Compass;
     type Player = TronPlayer;
@@ -650,12 +761,6 @@ impl<Player: GamePlayer> MCTSConfig<Player> for BaseConfig<Player> {
     fn progressive_widening_exponent(&self) -> f32 {
         self.progressive_widening_exponent
     }
-    fn early_cut_off_turn(&self) -> usize {
-        self.early_cut_off_turn
-    }
-    fn early_cut_off_depth(&self) -> usize {
-        self.early_cut_off_depth
-    }
 }
 use rand::prelude::SliceRandom;
 use rand::rng;
@@ -818,44 +923,6 @@ where
         .map(|(m, ms)| (m, ms.get_win_probability()))
     }
 }
-#[derive(Clone)]
-struct HeuristicCutoff {}
-impl<G, S, H, Config> SimulationPolicy<G, S, H, Config> for HeuristicCutoff
-where
-    G: MCTSGame,
-    S: SimulationScore<G>,
-    H: Heuristic<G, S>,
-    Config: MCTSConfig<G::Player>,
-{
-    fn should_cutoff(
-        current_turn: usize,
-        state: &G::State,
-        depth: usize,
-        mcts_config: &Config,
-        heuristic_config: &H::Config,
-    ) -> Option<S> {
-        if depth.is_multiple_of(mcts_config.early_cut_off_turn().min(1)) {
-            if let Some(max_turn) = heuristic_config.max_turn()
-                && current_turn > max_turn
-            {
-                None
-            } else {
-                let heuristic = H::evaluate_state(state, heuristic_config);
-                let previous_player_score = heuristic.get_player_score(G::previous_player(state));
-                if depth >= mcts_config.early_cut_off_depth()
-                    || previous_player_score <= heuristic_config.early_cut_off_lower_bound()
-                    || previous_player_score >= heuristic_config.early_cut_off_upper_bound()
-                {
-                    Some(heuristic)
-                } else {
-                    None
-                }
-            }
-        } else {
-            None
-        }
-    }
-}
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct NoSolver {}
 impl<G> SolverPolicy<G> for NoSolver
@@ -909,12 +976,6 @@ impl HeuristicConfig for BaseHeuristicConfig {
     }
     fn progressive_widening_decay_rate(&self) -> f32 {
         self.progressive_widening_decay_rate
-    }
-    fn early_cut_off_lower_bound(&self) -> f32 {
-        self.early_cut_off_lower_bound
-    }
-    fn early_cut_off_upper_bound(&self) -> f32 {
-        self.early_cut_off_upper_bound
     }
     fn max_turn(&self) -> Option<usize> {
         self.max_turn
@@ -1902,12 +1963,6 @@ trait MCTSConfig<Player: GamePlayer>: Clone + Sync + Send {
     fn progressive_widening_exponent(&self) -> f32 {
         0.5
     }
-    fn early_cut_off_turn(&self) -> usize {
-        1
-    }
-    fn early_cut_off_depth(&self) -> usize {
-        20
-    }
 }
 trait SimulationScore<G: MCTSGame>:
     Sized + Clone + Copy + Default + Sync + Send + From<G::Outcome>
@@ -2063,12 +2118,6 @@ trait HeuristicConfig {
         0.8
     }
     fn progressive_widening_decay_rate(&self) -> f32 {
-        0.95
-    }
-    fn early_cut_off_upper_bound(&self) -> f32 {
-        0.05
-    }
-    fn early_cut_off_lower_bound(&self) -> f32 {
         0.95
     }
     fn max_turn(&self) -> Option<usize> {
