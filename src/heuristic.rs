@@ -15,13 +15,8 @@ impl Heuristic<TronGame, TronScore> for TronHeuristic {
     ) -> TronScore {
         state.flood_score
     }
-
-    fn evaluate_move(
-        state: &<TronGame as MCTSGame>::State,
-        mv: &<TronGame as MCTSGame>::Move,
-        heuristic_config: &Self::Config,
-    ) -> TronScore {
-        let new_state = TronGame::apply_move(state, mv);
-        TronHeuristic::evaluate_state(&new_state, heuristic_config)
+    fn update_state(state: &mut <TronGame as MCTSGame>::State, _heuristic_config: &Self::Config) {
+        // ToDo: use heuristic config
+        state.update_flood_state();
     }
 }

@@ -48,7 +48,7 @@ fn main() {
         BaseConfig<TronPlayer>,
         DynamicC,
         HeuristicProgressiveWidening<TronGame, TronScore, TronHeuristic, BaseConfig<TronPlayer>>,
-        SimUseHeuristic,
+        SimFloodScore,
         TronScore,
         MostVisitedAndMaxMean,
         NoSolver,
@@ -81,7 +81,7 @@ fn main() {
                     mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 4);
                 } else {
                     turn_counter += 1;
-                    game_data.update_state(my_index, heads);
+                    game_data.update_state_from_input(my_index, heads);
                     if !mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 4) {
                         eprintln!("Reset root after opponent move in turn {}.", turn_counter);
                     }
@@ -107,8 +107,7 @@ fn main() {
                     number_of_iterations += 1;
                 }
                 if input_received {
-                    turn_counter += 1;
-                    let (selected_move, win_probability) =
+                    let (selected_move, _win_probability) =
                         mcts_tron.select_move(&mut mcts_tron_tree);
                     game_data = TronGame::apply_move(&game_data, selected_move);
                     println!(
@@ -127,17 +126,8 @@ fn main() {
                     };
                     mcts_tron_tree.prune_to_root_if(prune_pred);
                     eprintln!(
-                        "time from my perspective: {:?}\n\
-                         total time of iterations: {:?}\n\
-                         win probability: {}\n\
-                         Iterations of turn {}: {}\n\
-                         Size of tree: {}",
-                        instant_input_received.elapsed(),
-                        start.elapsed(),
-                        win_probability,
-                        turn_counter,
-                        number_of_iterations,
-                        mcts_tron_tree.get_tree_size()
+                        "Iterations of turn {}: {}",
+                        turn_counter, number_of_iterations
                     );
                     number_of_iterations = 0;
                     time_out = time_out_successive_turns;
@@ -162,13 +152,8 @@ impl Heuristic<TronGame, TronScore> for TronHeuristic {
     ) -> TronScore {
         state.flood_score
     }
-    fn evaluate_move(
-        state: &<TronGame as MCTSGame>::State,
-        mv: &<TronGame as MCTSGame>::Move,
-        heuristic_config: &Self::Config,
-    ) -> TronScore {
-        let new_state = TronGame::apply_move(state, mv);
-        TronHeuristic::evaluate_state(&new_state, heuristic_config)
+    fn update_state(state: &mut <TronGame as MCTSGame>::State, _heuristic_config: &Self::Config) {
+        state.update_flood_state();
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -251,18 +236,18 @@ where
     }
 }
 #[derive(Clone)]
-struct SimUseHeuristic {}
+struct SimFloodScore {}
 impl SimulationPolicy<TronGame, TronScore, TronHeuristic, BaseConfig<TronPlayer>>
-    for SimUseHeuristic
+    for SimFloodScore
 {
     fn should_cutoff(
         _current_turn: usize,
         state: &TronState,
         _depth: usize,
         _mcts_config: &BaseConfig<TronPlayer>,
-        heuristic_config: &BaseHeuristicConfig,
+        _heuristic_config: &BaseHeuristicConfig,
     ) -> Option<TronScore> {
-        Some(TronHeuristic::evaluate_state(state, heuristic_config))
+        Some(state.flood_score)
     }
 }
 use std::ops::BitOr;
@@ -418,7 +403,7 @@ impl TronState {
         out.update_flood_state();
         out
     }
-    fn update_state(&mut self, my_index: usize, heads: Four<Point>) {
+    fn update_state_from_input(&mut self, my_index: usize, heads: Four<Point>) {
         self.current_player = TronPlayer::new(my_index);
         self.previous_player = self.current_player.previous_player(self.player_list);
         let mut player = self.current_player.next_player(self.player_list);
@@ -436,7 +421,6 @@ impl TronState {
             }
             player = player.next_player(self.player_list);
         }
-        self.update_flood_state();
     }
     fn set_player_dead(&mut self, player: TronPlayer) {
         self.free |= self.tracks[player.0];
@@ -772,7 +756,7 @@ where
     H: Heuristic<G, S>,
     Config: MCTSConfig<G::Player>,
 {
-    unexpanded_moves: Option<Vec<(f32, G::Move)>>,
+    unexpanded_objects: Option<Vec<(f32, MCTSObject<G>)>>,
     phantom: std::marker::PhantomData<(S, H, Config)>,
 }
 impl<G, S, H, Config> Default for HeuristicProgressiveWidening<G, S, H, Config>
@@ -784,7 +768,7 @@ where
 {
     fn default() -> Self {
         Self {
-            unexpanded_moves: None,
+            unexpanded_objects: None,
             phantom: std::marker::PhantomData,
         }
     }
@@ -828,16 +812,16 @@ where
         heuristic_config: &H::Config,
     ) -> bool {
         let threshold = Self::threshold(visits, heuristic_config);
-        if let Some(moves) = &self.unexpanded_moves
+        if let Some(states) = &self.unexpanded_objects
             && num_children < Self::allowed_children(visits, mcts_config)
-            && moves.iter().any(|(score, _)| *score >= threshold)
+            && states.iter().any(|(score, _)| *score >= threshold)
         {
             true
         } else {
             false
         }
     }
-    fn pop_expandable_move(
+    fn pop_expandable_object(
         &mut self,
         current_turn: usize,
         state: &G::State,
@@ -846,57 +830,62 @@ where
         force: bool,
         mcts_config: &Config,
         heuristic_config: &H::Config,
-    ) -> Option<G::Move> {
+    ) -> MCTSObject<G> {
         if let Some(max_turn) = heuristic_config.max_turn()
             && current_turn > max_turn
         {
-            if let Some(moves) = &mut self.unexpanded_moves {
+            if let Some(states) = &mut self.unexpanded_objects {
                 if force || num_children < Self::allowed_children(visits, mcts_config) {
-                    moves.pop().map(|(_, m)| m)
+                    states.pop().map(|(_, o)| o).unwrap_or(MCTSObject::None)
                 } else {
-                    None
+                    MCTSObject::None
                 }
             } else {
-                let mut moves = G::available_moves(state)
-                    .map(|mv| (0.0, mv))
+                let mut objects = G::available_moves(state)
+                    .map(|mv| (0.0, MCTSObject::Move(mv)))
                     .collect::<Vec<_>>();
-                moves.shuffle(&mut rng());
-                let mv = moves.pop().map(|(_, mv)| mv);
-                self.unexpanded_moves = Some(moves);
+                objects.shuffle(&mut rng());
+                let mv = objects.pop().map(|(_, mv)| mv).unwrap_or(MCTSObject::None);
+                self.unexpanded_objects = Some(objects);
                 mv
             }
-        } else if let Some(moves) = &mut self.unexpanded_moves {
+        } else if let Some(objects) = &mut self.unexpanded_objects {
             let threshold = Self::threshold(visits, heuristic_config);
             if force
                 || (num_children < Self::allowed_children(visits, mcts_config)
-                    && moves.iter().any(|(score, _)| *score >= threshold))
+                    && objects.iter().any(|(score, _)| *score >= threshold))
             {
-                moves.pop().map(|(_, m)| m)
+                objects.pop().map(|(_, m)| m).unwrap_or(MCTSObject::None)
             } else {
-                None
+                MCTSObject::None
             }
         } else {
-            let mut heuristic_moves = G::available_moves(state)
+            let mut heuristic_states = G::available_moves(state)
                 .map(|mv| {
+                    let mut new_state = G::apply_move(state, &mv);
+                    H::update_state(&mut new_state, heuristic_config);
                     (
-                        H::evaluate_move(state, &mv, heuristic_config)
+                        H::evaluate_state(state, heuristic_config)
                             .get_player_score(G::current_player(state)),
-                        mv,
+                        MCTSObject::State(mv, new_state),
                     )
                 })
                 .collect::<Vec<_>>();
-            heuristic_moves.shuffle(&mut rng());
-            heuristic_moves.sort_unstable_by(|a, b| {
+            heuristic_states.shuffle(&mut rng());
+            heuristic_states.sort_unstable_by(|a, b| {
                 a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)
             });
-            let mv = heuristic_moves.pop().map(|(_, m)| m);
-            self.unexpanded_moves = Some(heuristic_moves);
-            mv
+            let state = heuristic_states
+                .pop()
+                .map(|(_, m)| m)
+                .unwrap_or(MCTSObject::None);
+            self.unexpanded_objects = Some(heuristic_states);
+            state
         }
     }
     fn is_fully_expanded(&self) -> bool {
-        if let Some(moves) = &self.unexpanded_moves {
-            moves.is_empty()
+        if let Some(objects) = &self.unexpanded_objects {
+            objects.is_empty()
         } else {
             false
         }
@@ -1120,7 +1109,7 @@ where
         self.expansion_policy
             .should_expand(visits, num_children, mcts_config, heuristic_config)
     }
-    fn pop_expandable_move(
+    fn pop_expandable_object(
         &mut self,
         current_turn: usize,
         visits: usize,
@@ -1128,9 +1117,9 @@ where
         force: bool,
         mcts_config: &A::Config,
         heuristic_config: &H::Config,
-    ) -> Option<G::Move> {
+    ) -> MCTSObject<G> {
         let (state, ep) = (&self.state, &mut self.expansion_policy);
-        ep.pop_expandable_move(
+        ep.pop_expandable_object(
             current_turn,
             state,
             visits,
@@ -1349,14 +1338,22 @@ where
                 break 'selection_and_expansion;
             }
             let mut selected_path_node = None;
-            while let Some(mv) = tree.pop_target_expandable_move(
-                current_turn,
-                current_path_node,
-                force_expansion,
-                &self.mcts_config,
-                &self.heuristic_config,
-            ) {
-                let new_state = G::apply_move(tree.get_node_state(current_id), &mv);
+            loop {
+                let (new_state, mv) = match tree.pop_target_expandable_object(
+                    current_turn,
+                    current_path_node,
+                    force_expansion,
+                    &self.mcts_config,
+                    &self.heuristic_config,
+                ) {
+                    MCTSObject::Move(mv) => {
+                        let mut ns = G::apply_move(tree.get_node_state(current_id), &mv);
+                        H::update_state(&mut ns, &self.heuristic_config);
+                        (ns, mv)
+                    }
+                    MCTSObject::State(mv, st) => (st, mv),
+                    MCTSObject::None => break,
+                };
                 if let Some(cached_node_id) = tree.get_cached_node_id(&new_state) {
                     let linked_path_node = tree.link_child(current_id, mv, cached_node_id);
                     if tree.get_target_visits(linked_path_node) == 0 {
@@ -1399,17 +1396,17 @@ where
                     ) {
                         break heuristic;
                     }
-                    current_state = G::apply_move(
+                    current_state = match SP::select_object(
+                        current_turn,
                         &current_state,
-                        &SP::select_move(
-                            current_turn,
-                            &current_state,
-                            depth,
-                            &self.mcts_config,
-                            &self.heuristic_config,
-                        )
-                        .expect("No available moves"),
-                    );
+                        depth,
+                        &self.mcts_config,
+                        &self.heuristic_config,
+                    ) {
+                        MCTSObject::Move(mv) => G::apply_move(&current_state, &mv),
+                        MCTSObject::State(_, st) => st,
+                        MCTSObject::None => panic!("No available object"),
+                    };
                     depth += 1;
                     if let Some(outcome) = G::evaluate(&current_state) {
                         break outcome.into();
@@ -1826,18 +1823,18 @@ where
         let num_children = self.count_children(id);
         self.nodes[id].should_expand(visits, num_children, mcts_config, heuristic_config)
     }
-    fn pop_target_expandable_move(
+    fn pop_target_expandable_object(
         &mut self,
         current_turn: usize,
         path_node: Self::PathNode,
         force: bool,
         mcts_config: &A::Config,
         heuristic_config: &H::Config,
-    ) -> Option<G::Move> {
+    ) -> MCTSObject<G> {
         let visits = self.get_target_visits(path_node);
         let id = self.target(path_node);
         let num_children = self.count_children(id);
-        self.nodes[id].pop_expandable_move(
+        self.nodes[id].pop_expandable_object(
             current_turn,
             visits,
             num_children,
@@ -1941,18 +1938,6 @@ where
         }
     }
 }
-impl<G, H, A, USP, TT> TreeSize for PlainTree<G, H, A, USP, TT>
-where
-    G: MCTSGame,
-    H: Heuristic<G, A::Score>,
-    A: MCTSAlgo<G, H>,
-    USP: UCTStatsPolicy<G, H, A>,
-    TT: TranspositionTable<G::State, usize>,
-{
-    fn get_tree_size(&self) -> usize {
-        self.nodes.len()
-    }
-}
 trait MCTSConfig<Player: GamePlayer>: Clone + Sync + Send {
     fn exploration_constant(&self) -> f32 {
         1.4
@@ -2010,6 +1995,12 @@ trait UCTPolicy<G: MCTSGame, Config: MCTSConfig<G::Player>>: Clone + Sync + Send
         mcts_config.exploration_constant() * ((parent_visits as f32).ln() / visits as f32).sqrt()
     }
 }
+#[derive(Clone)]
+enum MCTSObject<G: MCTSGame> {
+    Move(G::Move),
+    State(G::Move, G::State),
+    None,
+}
 trait ExpansionPolicy<
     G: MCTSGame,
     S: SimulationScore<G>,
@@ -2027,7 +2018,7 @@ trait ExpansionPolicy<
         false
     }
     #[allow(clippy::too_many_arguments)]
-    fn pop_expandable_move(
+    fn pop_expandable_object(
         &mut self,
         current_turn: usize,
         state: &G::State,
@@ -2036,7 +2027,7 @@ trait ExpansionPolicy<
         force: bool,
         mcts_config: &Config,
         heuristic_config: &H::Config,
-    ) -> Option<G::Move>;
+    ) -> MCTSObject<G>;
     fn is_fully_expanded(&self) -> bool;
 }
 trait SimulationPolicy<
@@ -2055,14 +2046,17 @@ trait SimulationPolicy<
     ) -> Option<S> {
         None
     }
-    fn select_move(
+    fn select_object(
         _current_turn: usize,
         state: &G::State,
         _depth: usize,
         _mcts_config: &Config,
         _heuristic_config: &H::Config,
-    ) -> Option<G::Move> {
-        G::available_moves(state).choose(&mut rng())
+    ) -> MCTSObject<G> {
+        G::available_moves(state)
+            .choose(&mut rng())
+            .map(MCTSObject::Move)
+            .unwrap_or(MCTSObject::None)
     }
 }
 #[derive(Clone, Copy)]
@@ -2127,7 +2121,7 @@ trait HeuristicConfig {
 trait Heuristic<G: MCTSGame, S: SimulationScore<G>>: Clone + Sync + Send {
     type Config: HeuristicConfig + Clone + Sync + Send;
     fn evaluate_state(state: &G::State, heuristic_config: &Self::Config) -> S;
-    fn evaluate_move(state: &G::State, mv: &G::Move, heuristic_config: &Self::Config) -> S;
+    fn update_state(state: &mut G::State, heuristic_config: &Self::Config);
 }
 trait TranspositionTable<State, ID>: Clone + Sync + Send {
     fn new(expected_num_nodes: usize) -> Self;
@@ -2191,14 +2185,14 @@ where
         mcts_config: &A::Config,
         heuristic_config: &H::Config,
     ) -> bool;
-    fn pop_target_expandable_move(
+    fn pop_target_expandable_object(
         &mut self,
         current_turn: usize,
         path_node: Self::PathNode,
         force: bool,
         mcts_config: &A::Config,
         heuristic_config: &H::Config,
-    ) -> Option<G::Move>;
+    ) -> MCTSObject<G>;
     fn update_stats(&mut self, path_node: Self::PathNode, result: A::Score);
     fn update_solver(&mut self, path_node: Self::PathNode, previous_solver_changed: bool) -> bool;
     fn update_root_solver(&mut self) -> bool;
@@ -2244,7 +2238,7 @@ where
         mcts_config: &A::Config,
         heuristic_config: &H::Config,
     ) -> bool;
-    fn pop_expandable_move(
+    fn pop_expandable_object(
         &mut self,
         current_turn: usize,
         visits: usize,
@@ -2252,7 +2246,7 @@ where
         force: bool,
         mcts_config: &A::Config,
         heuristic_config: &H::Config,
-    ) -> Option<G::Move>;
+    ) -> MCTSObject<G>;
     fn is_fully_expanded(&self) -> bool;
     fn set_outcome(&mut self, outcome: G::Outcome);
     fn get_outcome(&self) -> Option<G::Outcome>;
@@ -2299,9 +2293,6 @@ trait PruneToRoot {
     fn prune_to_root_if<F>(&mut self, pred: F)
     where
         F: Fn(usize, usize) -> bool;
-}
-trait TreeSize {
-    fn get_tree_size(&self) -> usize;
 }
 use std::collections::HashSet;
 use std::collections::VecDeque;

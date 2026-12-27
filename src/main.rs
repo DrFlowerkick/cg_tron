@@ -1,7 +1,7 @@
 use my_lib::my_mcts::{
     BaseConfig, BaseHeuristicConfig, DynamicC, HeuristicProgressiveWidening, HybridWithScoreCache,
     MCTSAlgo, MCTSGame, MostVisitedAndMaxMean, NoSolver, PlainMCTS, PlainTTHashMap, PlainTree,
-    PruneToRoot, TreeSize,
+    PruneToRoot,
 };
 use my_lib::{my_compass::Compass, my_geometry::my_point::Point};
 
@@ -105,7 +105,7 @@ fn main() {
                     // successive turn
                     //eprintln!("time elapsed other players: {:?}", time_elapsed);
                     turn_counter += 1;
-                    game_data.update_state(my_index, heads);
+                    game_data.update_state_from_input(my_index, heads);
                     // set root to opponent move
                     if !mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 4) {
                         eprintln!("Reset root after opponent move in turn {}.", turn_counter);
@@ -137,9 +137,8 @@ fn main() {
                 }
                 // select move after given time_out
                 if input_received {
-                    turn_counter += 1;
                     // select my move and send it to codingame
-                    let (selected_move, win_probability) =
+                    let (selected_move, _win_probability) =
                         mcts_tron.select_move(&mut mcts_tron_tree);
                     game_data = TronGame::apply_move(&game_data, selected_move);
                     // send output to codingame engine
@@ -160,6 +159,10 @@ fn main() {
                     };
                     mcts_tron_tree.prune_to_root_if(prune_pred);
                     eprintln!(
+                        "Iterations of turn {}: {}",
+                        turn_counter, number_of_iterations
+                    );
+                    /*eprintln!(
                         "time from my perspective: {:?}\n\
                          total time of iterations: {:?}\n\
                          win probability: {}\n\
@@ -171,7 +174,7 @@ fn main() {
                         turn_counter,
                         number_of_iterations,
                         mcts_tron_tree.get_tree_size()
-                    );
+                    );*/
                     // reset variables and timer
                     number_of_iterations = 0;
                     time_out = time_out_successive_turns;

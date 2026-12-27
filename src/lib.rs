@@ -108,7 +108,7 @@ impl TronState {
         out.update_flood_state();
         out
     }
-    pub fn update_state(&mut self, my_index: usize, heads: Four<Point>) {
+    pub fn update_state_from_input(&mut self, my_index: usize, heads: Four<Point>) {
         // set players
         self.current_player = TronPlayer::new(my_index);
         self.previous_player = self.current_player.previous_player(self.player_list);
@@ -129,7 +129,6 @@ impl TronState {
             }
             player = player.next_player(self.player_list);
         }
-        self.update_flood_state();
     }
     fn set_player_dead(&mut self, player: TronPlayer) {
         self.free |= self.tracks[player.0];
@@ -294,7 +293,6 @@ impl MCTSGame for TronGame {
         next_state.current_player = next_state
             .current_player
             .next_player(next_state.player_list);
-        next_state.update_flood_state();
         next_state
     }
 

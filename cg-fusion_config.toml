@@ -51,6 +51,7 @@
 [impl_items]
 include = [
     "add@impl Point",
+    "allowed_children@impl<G,S,H,Config> HeuristicProgressiveWidening<G,S,H,Config> whereG:MCTSGame,S:SimulationScore<G>,H:Heuristic<G,S>,Config:MCTSConfig<G::Player>,",
     "approximate_moves",
     "count_ones@impl BitMap",
     "get_parent_id",
@@ -72,7 +73,8 @@ include = [
     "set_bit",
     "set_player_dead",
     "set_rank",
-    "update_state"
+    "threshold",
+    "update_state_from_input"
 ]
 exclude = [
     "get@impl<T:Copy+Clone+Default,constN:usize> MyArray<T,N>",
@@ -98,7 +100,7 @@ include = [
     "impl MoveStats",
     "impl PartialEq for TronState",
     "impl PlainPathNode",
-    "impl SimulationPolicy<TronGame,TronScore,TronHeuristic,BaseConfig<TronPlayer>> for SimUseHeuristic",
+    "impl SimulationPolicy<TronGame,TronScore,TronHeuristic,BaseConfig<TronPlayer>> for SimFloodScore",
     "impl<'a,G,H,A,T> Iterator for BfsIterator<'a,G,H,A,T> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,T:MCTSTree<G,H,A>,T::NodeID:std::hash::Hash,",
     "impl<G,Config> UCTPolicy<G,Config> for DynamicC whereG:MCTSGame,Config:MCTSConfig<G::Player>,",
     "impl<G,H,A,T> BfsWalker<G,H,A,T> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,T:MCTSTree<G,H,A>,T::NodeID:std::hash::Hash,",
@@ -107,7 +109,6 @@ include = [
     "impl<G,H,A,USP,TT> MCTSTree<G,H,A> for PlainTree<G,H,A,USP,TT> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,USP:UCTStatsPolicy<G,H,A>,TT:TranspositionTable<G::State,usize>,",
     "impl<G,H,A,USP,TT> PlainTree<G,H,A,USP,TT> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,USP:UCTStatsPolicy<G,H,A>,TT:TranspositionTable<G::State,usize>,",
     "impl<G,H,A,USP,TT> PruneToRoot for PlainTree<G,H,A,USP,TT> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,USP:UCTStatsPolicy<G,H,A>,TT:TranspositionTable<G::State,usize>,",
-    "impl<G,H,A,USP,TT> TreeSize for PlainTree<G,H,A,USP,TT> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,USP:UCTStatsPolicy<G,H,A>,TT:TranspositionTable<G::State,usize>,",
     "impl<G,H,A> UCTStatsPolicy<G,H,A> for HybridWithScoreCache whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,",
     "impl<G,H,MC,UP,EP,SP,SS,MP,SO> MCTSAlgo<G,H> for PlainMCTS<G,H,MC,UP,EP,SP,SS,MP,SO> whereG:MCTSGame,H:Heuristic<G,SS>,MC:MCTSConfig<G::Player>,UP:UCTPolicy<G,MC>,EP:ExpansionPolicy<G,SS,H,MC>,SP:SimulationPolicy<G,SS,H,MC>,SS:SimulationScore<G>,MP:SelectMovePolicy<G>,SO:SolverPolicy<G>,",
     "impl<G,H,MC,UP,EP,SP,SS,MP,SO> PlainMCTS<G,H,MC,UP,EP,SP,SS,MP,SO> whereG:MCTSGame,H:Heuristic<G,SS>,MC:MCTSConfig<G::Player>,UP:UCTPolicy<G,MC>,EP:ExpansionPolicy<G,SS,H,MC>,SP:SimulationPolicy<G,SS,H,MC>,SS:SimulationScore<G>,MP:SelectMovePolicy<G>,SO:SolverPolicy<G>,",
@@ -158,6 +159,7 @@ exclude = [
     "impl<G,H,A,UC> GuaranteedOutcome<G> for BaseNode<G,H,A,UC> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,UC:UCTCache<G,A::UCT,A::Config>,",
     "impl<G,H,A,USP,TT> GuaranteedOutcome<G> for PlainTree<G,H,A,USP,TT> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,USP:UCTStatsPolicy<G,H,A>,TT:TranspositionTable<G::State,usize>,",
     "impl<G,H,A,USP,TT> Reserve for PlainTree<G,H,A,USP,TT> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,USP:UCTStatsPolicy<G,H,A>,TT:TranspositionTable<G::State,usize>+Reserve,",
+    "impl<G,H,A,USP,TT> TreeSize for PlainTree<G,H,A,USP,TT> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,USP:UCTStatsPolicy<G,H,A>,TT:TranspositionTable<G::State,usize>,",
     "impl<G,H,A> UCTStatsPolicy<G,H,A> for EdgeOnly whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,",
     "impl<G,H,A> UCTStatsPolicy<G,H,A> for EdgeOnlyWithScoreCache whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,",
     "impl<G,H,A> UCTStatsPolicy<G,H,A> for Hybrid whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,",
