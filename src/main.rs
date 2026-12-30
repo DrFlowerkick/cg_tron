@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cg_tron::{Four, SimFloodScore, TronGame, TronHeuristic, TronPlayer, TronScore, TronState};
+use cg_tron::{Four, SimFloodScore, TronGame, TronHeuristic, TronScore, TronState};
 
 macro_rules! parse_input {
     ($x:expr, $t:ident) => {
@@ -60,9 +60,9 @@ fn main() {
     type TronMCTS = PlainMCTS<
         TronGame,
         TronHeuristic,
-        BaseConfig<TronPlayer>,
+        BaseConfig,
         DynamicC,
-        HeuristicProgressiveWidening<TronGame, TronScore, TronHeuristic, BaseConfig<TronPlayer>>,
+        HeuristicProgressiveWidening<TronGame, TronScore, TronHeuristic, BaseConfig>,
         SimFloodScore,
         TronScore,
         MostVisitedAndMaxMean,
