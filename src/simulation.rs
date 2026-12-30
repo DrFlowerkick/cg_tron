@@ -6,9 +6,7 @@ use my_lib::my_mcts::{BaseConfig, BaseHeuristicConfig, SimulationPolicy};
 #[derive(Clone)]
 pub struct SimFloodScore {}
 
-impl SimulationPolicy<TronGame, TronScore, TronHeuristic, BaseConfig>
-    for SimFloodScore
-{
+impl SimulationPolicy<TronGame, TronScore, TronHeuristic, BaseConfig> for SimFloodScore {
     fn should_cutoff(
         _current_turn: usize,
         state: &TronState,

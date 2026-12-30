@@ -3,42 +3,42 @@
 use my_lib::{my_array::MyArray, my_geometry::my_point::Point};
 use std::ops::{BitOr, BitOrAssign};
 
-pub const COLUMNS: usize = 30;
 pub const ROWS: usize = 20;
-pub const ODD: u32 = 0b01010_10101_01010_10101_01010_10101;
-pub const EVEN: u32 = 0b10101_01010_10101_01010_10101_01010;
+pub const I_LAST_ROW: usize = ROWS + 1;
+pub const EROWS: usize = ROWS + 2;
+pub const ACTIVE_ROWS_MASK: u32 = 0b01_1111_1111_1111_1111_1110;
+pub const ODD: u32 = 0b0010_1010_1010_1010_1010_1010_1010_1010;
+pub const EVE: u32 = 0b0101_0101_0101_0101_0101_0101_0101_0100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct BitMap {
-    pub map: MyArray<u32, ROWS>,
+    pub map: MyArray<u32, EROWS>,
 }
 
 impl BitMap {
     pub fn new() -> Self {
         Self {
-            map: MyArray::init(0, ROWS),
+            // valid rows start at index 1 and end at index =ROWS
+            map: MyArray::init(0, EROWS),
         }
     }
     pub fn new_free() -> Self {
-        Self {
-            map: MyArray::init(0b11111_11111_11111_11111_11111_11111, ROWS),
-        }
+        // valid rows start at index 1 and end at index =ROWS
+        let mut out = Self {
+            map: MyArray::init(0b0111_1111_1111_1111_1111_1111_1111_1110, EROWS),
+        };
+        out.map[0] = 0;
+        out.map[I_LAST_ROW] = 0;
+        out
     }
     pub fn is_free(&self, pos: Point) -> bool {
-        if !BitMap::is_valid_point(pos) {
-            return false;
-        }
         self.map[pos.y as usize] & 1 << pos.x != 0
     }
     pub fn set_bit(&mut self, pos: Point) {
-        if BitMap::is_valid_point(pos) {
-            self.map[pos.y as usize] |= 1 << pos.x;
-        }
+        self.map[pos.y as usize] |= 1 << pos.x;
     }
     pub fn unset_bit(&mut self, pos: Point) {
-        if BitMap::is_valid_point(pos) {
-            self.map[pos.y as usize] &= !(1 << pos.x);
-        }
+        self.map[pos.y as usize] &= !(1 << pos.x);
     }
     pub fn is_all_zero(&self) -> bool {
         self.map.iter().all(|l| *l == 0)
@@ -46,19 +46,16 @@ impl BitMap {
     pub fn count_ones(&self) -> u32 {
         self.map.iter().map(|l| l.count_ones()).sum()
     }
-    pub fn is_valid_point(pos: Point) -> bool {
-        pos.x >= 0 && pos.x < COLUMNS as i64 && pos.y >= 0 && pos.y < ROWS as i64
-    }
     pub fn approximate_moves(&self, head: Point) -> u32 {
         let mut white = 0;
         let mut black = 0;
         // white -> true
         let mut head_color = false;
-        for (y, row) in self.map.iter().enumerate() {
+        for (y, row) in self.map.iter().enumerate().skip(1).take(ROWS) {
             let (white_mask, black_mask) = if y.is_multiple_of(2) {
-                (ODD, EVEN)
+                (ODD, EVE)
             } else {
-                (EVEN, ODD)
+                (EVE, ODD)
             };
             white += (row & white_mask).count_ones();
             black += (row & black_mask).count_ones();

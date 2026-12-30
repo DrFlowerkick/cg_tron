@@ -41,11 +41,12 @@ fn main() {
                 let mut input_line = String::new();
                 io::stdin().read_line(&mut input_line).unwrap();
                 let inputs = input_line.split(" ").collect::<Vec<_>>();
-                let x0 = parse_input!(inputs[0], i64); // tail X coordinate of lightcycle (or -1)
-                let y0 = parse_input!(inputs[1], i64); // tail Y coordinate of lightcycle (or -1)
+                // valid x and y starts at index 1, because of buffer row and columns
+                let x0 = 1 + parse_input!(inputs[0], i64); // tail X coordinate of lightcycle (or -1)
+                let y0 = 1 + parse_input!(inputs[1], i64); // tail Y coordinate of lightcycle (or -1)
                 tails.push((x0, y0).into());
-                let x1 = parse_input!(inputs[2], i64); // head X coordinate of lightcycle (or -1)
-                let y1 = parse_input!(inputs[3], i64); // head Y coordinate of lightcycle (or -1)
+                let x1 = 1 + parse_input!(inputs[2], i64); // head X coordinate of lightcycle (or -1)
+                let y1 = 1 + parse_input!(inputs[3], i64); // head Y coordinate of lightcycle (or -1)
                 heads.push((x1, y1).into());
             }
             // send input

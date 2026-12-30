@@ -29,11 +29,11 @@ fn main() {
                 let mut input_line = String::new();
                 io::stdin().read_line(&mut input_line).unwrap();
                 let inputs = input_line.split(" ").collect::<Vec<_>>();
-                let x0 = parse_input!(inputs[0], i64);
-                let y0 = parse_input!(inputs[1], i64);
+                let x0 = 1 + parse_input!(inputs[0], i64);
+                let y0 = 1 + parse_input!(inputs[1], i64);
                 tails.push((x0, y0).into());
-                let x1 = parse_input!(inputs[2], i64);
-                let y1 = parse_input!(inputs[3], i64);
+                let x1 = 1 + parse_input!(inputs[2], i64);
+                let y1 = 1 + parse_input!(inputs[3], i64);
                 heads.push((x1, y1).into());
             }
             if tx.send((n, p, tails, heads, Instant::now())).is_err() {
@@ -45,9 +45,9 @@ fn main() {
     type TronMCTS = PlainMCTS<
         TronGame,
         TronHeuristic,
-        BaseConfig<TronPlayer>,
+        BaseConfig,
         DynamicC,
-        HeuristicProgressiveWidening<TronGame, TronScore, TronHeuristic, BaseConfig<TronPlayer>>,
+        HeuristicProgressiveWidening<TronGame, TronScore, TronHeuristic, BaseConfig>,
         SimFloodScore,
         TronScore,
         MostVisitedAndMaxMean,
@@ -216,6 +216,13 @@ impl GamePlayer for TronPlayer {}
 struct TronScore {
     score: Four<f32>,
 }
+impl TronScore {
+    fn new(num_players: usize) -> Self {
+        Self {
+            score: Four::init(0.0, num_players),
+        }
+    }
+}
 impl From<TronOutcome> for TronScore {
     fn from(value: TronOutcome) -> Self {
         let mut score: Four<f32> = Four::init(0.0, value.ranking.len());
@@ -237,14 +244,12 @@ where
 }
 #[derive(Clone)]
 struct SimFloodScore {}
-impl SimulationPolicy<TronGame, TronScore, TronHeuristic, BaseConfig<TronPlayer>>
-    for SimFloodScore
-{
+impl SimulationPolicy<TronGame, TronScore, TronHeuristic, BaseConfig> for SimFloodScore {
     fn should_cutoff(
         _current_turn: usize,
         state: &TronState,
         _depth: usize,
-        _mcts_config: &BaseConfig<TronPlayer>,
+        _mcts_config: &BaseConfig,
         _heuristic_config: &BaseHeuristicConfig,
     ) -> Option<TronScore> {
         Some(state.flood_score)
@@ -252,56 +257,51 @@ impl SimulationPolicy<TronGame, TronScore, TronHeuristic, BaseConfig<TronPlayer>
 }
 use std::ops::BitOr;
 use std::ops::BitOrAssign;
-const COLUMNS: usize = 30;
 const ROWS: usize = 20;
-const ODD: u32 = 0b01010_10101_01010_10101_01010_10101;
-const EVEN: u32 = 0b10101_01010_10101_01010_10101_01010;
+const I_LAST_ROW: usize = ROWS + 1;
+const EROWS: usize = ROWS + 2;
+const ACTIVE_ROWS_MASK: u32 = 0b01_1111_1111_1111_1111_1110;
+const ODD: u32 = 0b0010_1010_1010_1010_1010_1010_1010_1010;
+const EVE: u32 = 0b0101_0101_0101_0101_0101_0101_0101_0100;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 struct BitMap {
-    map: MyArray<u32, ROWS>,
+    map: MyArray<u32, EROWS>,
 }
 impl BitMap {
     fn new() -> Self {
         Self {
-            map: MyArray::init(0, ROWS),
+            map: MyArray::init(0, EROWS),
         }
     }
     fn new_free() -> Self {
-        Self {
-            map: MyArray::init(0b11111_11111_11111_11111_11111_11111, ROWS),
-        }
+        let mut out = Self {
+            map: MyArray::init(0b0111_1111_1111_1111_1111_1111_1111_1110, EROWS),
+        };
+        out.map[0] = 0;
+        out.map[I_LAST_ROW] = 0;
+        out
     }
     fn is_free(&self, pos: Point) -> bool {
-        if !BitMap::is_valid_point(pos) {
-            return false;
-        }
         self.map[pos.y as usize] & 1 << pos.x != 0
     }
     fn set_bit(&mut self, pos: Point) {
-        if BitMap::is_valid_point(pos) {
-            self.map[pos.y as usize] |= 1 << pos.x;
-        }
+        self.map[pos.y as usize] |= 1 << pos.x;
     }
     fn unset_bit(&mut self, pos: Point) {
-        if BitMap::is_valid_point(pos) {
-            self.map[pos.y as usize] &= !(1 << pos.x);
-        }
+        self.map[pos.y as usize] &= !(1 << pos.x);
     }
     fn is_all_zero(&self) -> bool {
         self.map.iter().all(|l| *l == 0)
-    }
-    fn is_valid_point(pos: Point) -> bool {
-        pos.x >= 0 && pos.x < COLUMNS as i64 && pos.y >= 0 && pos.y < ROWS as i64
     }
     fn approximate_moves(&self, head: Point) -> u32 {
         let mut white = 0;
         let mut black = 0;
         let mut head_color = false;
-        for (y, row) in self.map.iter().enumerate() {
+        for (y, row) in self.map.iter().enumerate().skip(1).take(ROWS) {
             let (white_mask, black_mask) = if y.is_multiple_of(2) {
-                (ODD, EVEN)
+                (ODD, EVE)
             } else {
-                (EVEN, ODD)
+                (EVE, ODD)
             };
             white += (row & white_mask).count_ones();
             black += (row & black_mask).count_ones();
@@ -396,9 +396,7 @@ impl TronState {
             outcome,
             flood_region: Four::init(BitMap::new(), num_players),
             flood_moves: Four::init(0, num_players),
-            flood_score: TronScore {
-                score: Four::init(0.0, num_players),
-            },
+            flood_score: TronScore::new(num_players),
         };
         out.update_flood_state();
         out
@@ -408,13 +406,13 @@ impl TronState {
         self.previous_player = self.current_player.previous_player(self.player_list);
         let mut player = self.current_player.next_player(self.player_list);
         loop {
-            if BitMap::is_valid_point(heads[player.0]) {
+            if heads[player.0].x == 0 {
+                self.outcome.set_rank(player.0);
+                self.set_player_dead(player);
+            } else {
                 self.heads[player.0] = heads[player.0];
                 self.free.unset_bit(heads[player.0]);
                 self.tracks[player.0].set_bit(heads[player.0]);
-            } else {
-                self.outcome.set_rank(player.0);
-                self.set_player_dead(player);
             }
             if player == self.current_player {
                 break;
@@ -452,6 +450,7 @@ impl TronState {
             BitMap::new()
         };
         let mut front: Four<BitMap> = Four::init(BitMap::new(), player_list.len());
+        let mut active: Four<u32> = Four::init(0, player_list.len());
         for (index, head) in self
             .heads
             .iter()
@@ -460,6 +459,7 @@ impl TronState {
             .filter_map(|(i, (h, p))| p.then_some((i, *h)))
         {
             front[index].set_bit(head);
+            active[index] = 1 << head.y;
         }
         let mut owned: Four<BitMap> = Four::init(BitMap::new(), player_list.len());
         let mut assigned = BitMap::new();
@@ -468,31 +468,35 @@ impl TronState {
                 player = player.next_player(player_list);
                 continue;
             }
-            let mut neighbors = BitMap::new();
-            let mut new = BitMap::new();
-            for row in 0..ROWS {
-                if row == 0 {
-                    neighbors.map[row] = (front[player.0].map[row] << 1)
-                        | (front[player.0].map[row] >> 1)
-                        | front[player.0].map[row + 1];
-                } else if row == ROWS - 1 {
-                    neighbors.map[row] = (front[player.0].map[row] << 1)
-                        | (front[player.0].map[row] >> 1)
-                        | front[player.0].map[row - 1];
-                } else {
-                    neighbors.map[row] = (front[player.0].map[row] << 1)
-                        | (front[player.0].map[row] >> 1)
-                        | front[player.0].map[row + 1]
-                        | front[player.0].map[row - 1];
-                }
-                new.map[row] = neighbors.map[row] & self.free.map[row] & !assigned.map[row];
-                if new.map[row] & conflict.map[row] > 1 {
+            let a = active[player.0];
+            let row_mask = (a | a << 1 | a >> 1) & ACTIVE_ROWS_MASK;
+            let mut new = [0; EROWS];
+            let mut rm = row_mask;
+            while rm != 0 {
+                let row = rm.trailing_zeros() as usize;
+                rm &= rm - 1;
+                let neighbors = (front[player.0].map[row] << 1)
+                    | (front[player.0].map[row] >> 1)
+                    | front[player.0].map[row + 1]
+                    | front[player.0].map[row - 1];
+                new[row] = neighbors & self.free.map[row] & !assigned.map[row];
+                if new[row] & conflict.map[row] > 1 {
                     return None;
                 }
             }
-            front[player.0] = new;
-            owned[player.0] |= new;
-            assigned |= new;
+            let mut new_active = 0;
+            let mut rm = row_mask;
+            while rm != 0 {
+                let row = rm.trailing_zeros() as usize;
+                rm &= rm - 1;
+                front[player.0].map[row] = new[row];
+                owned[player.0].map[row] |= new[row];
+                assigned.map[row] |= new[row];
+                if new[row] != 0 {
+                    new_active |= 1 << row;
+                }
+            }
+            active[player.0] = new_active;
             if single_player.is_none() {
                 player = player.next_player(player_list);
             }
@@ -713,21 +717,20 @@ impl Point {
         }
     }
 }
-use std::collections::HashMap;
 #[derive(Debug, Clone, PartialEq)]
-struct BaseConfig<Player: GamePlayer> {
+struct BaseConfig {
     exploration_constant: f32,
-    exploration_boost: HashMap<Player, f32>,
+    exploration_boost: f32,
     progressive_widening_constant: f32,
     progressive_widening_exponent: f32,
     early_cut_off_turn: usize,
     early_cut_off_depth: usize,
 }
-impl<Player: GamePlayer> Default for BaseConfig<Player> {
+impl Default for BaseConfig {
     fn default() -> Self {
         BaseConfig {
             exploration_constant: 1.40,
-            exploration_boost: HashMap::new(),
+            exploration_boost: 1.0,
             progressive_widening_constant: 2.0,
             progressive_widening_exponent: 0.5,
             early_cut_off_turn: 1,
@@ -735,7 +738,7 @@ impl<Player: GamePlayer> Default for BaseConfig<Player> {
         }
     }
 }
-impl<Player: GamePlayer> MCTSConfig<Player> for BaseConfig<Player> {
+impl MCTSConfig for BaseConfig {
     fn exploration_constant(&self) -> f32 {
         self.exploration_constant
     }
@@ -754,7 +757,7 @@ where
     G: MCTSGame,
     S: SimulationScore<G>,
     H: Heuristic<G, S>,
-    Config: MCTSConfig<G::Player>,
+    Config: MCTSConfig,
 {
     unexpanded_objects: Option<Vec<(f32, MCTSObject<G>)>>,
     phantom: std::marker::PhantomData<(S, H, Config)>,
@@ -764,7 +767,7 @@ where
     G: MCTSGame,
     S: SimulationScore<G>,
     H: Heuristic<G, S>,
-    Config: MCTSConfig<G::Player>,
+    Config: MCTSConfig,
 {
     fn default() -> Self {
         Self {
@@ -778,7 +781,7 @@ where
     G: MCTSGame,
     S: SimulationScore<G>,
     H: Heuristic<G, S>,
-    Config: MCTSConfig<G::Player>,
+    Config: MCTSConfig,
 {
     fn allowed_children(visits: usize, mcts_config: &Config) -> usize {
         if visits == 0 {
@@ -802,7 +805,7 @@ where
     G: MCTSGame,
     S: SimulationScore<G>,
     H: Heuristic<G, S>,
-    Config: MCTSConfig<G::Player>,
+    Config: MCTSConfig,
 {
     fn should_expand(
         &self,
@@ -925,14 +928,9 @@ struct DynamicC {}
 impl<G, Config> UCTPolicy<G, Config> for DynamicC
 where
     G: MCTSGame,
-    Config: MCTSConfig<G::Player>,
+    Config: MCTSConfig,
 {
-    fn exploration_score(
-        visits: usize,
-        parent_visits: usize,
-        mcts_config: &Config,
-        _acting_player: G::Player,
-    ) -> f32 {
+    fn exploration_score(visits: usize, parent_visits: usize, mcts_config: &Config) -> f32 {
         if visits == 0 {
             return f32::INFINITY;
         }
@@ -970,6 +968,7 @@ impl HeuristicConfig for BaseHeuristicConfig {
         self.max_turn
     }
 }
+use std::collections::HashMap;
 #[derive(Clone)]
 struct TranspositionHashMap<State, ID>
 where
@@ -1030,14 +1029,9 @@ where
     fn calc_exploitation_score(&self) -> f32 {
         self.uct_cache.calc_exploitation_score()
     }
-    fn calc_exploration_score(
-        &mut self,
-        parent_visits: usize,
-        mcts_config: &A::Config,
-        acting_player: G::Player,
-    ) -> f32 {
+    fn calc_exploration_score(&mut self, parent_visits: usize, mcts_config: &A::Config) -> f32 {
         self.uct_cache
-            .calc_exploration_score(parent_visits, mcts_config, acting_player)
+            .calc_exploration_score(parent_visits, mcts_config)
     }
     fn update_stats(&mut self, result: f32) {
         self.uct_cache.update_stats(result);
@@ -1084,11 +1078,8 @@ where
         self.uct_cache.calc_exploitation_score()
     }
     fn calc_exploration_score(&mut self, parent_visits: usize, mcts_config: &A::Config) -> f32 {
-        self.uct_cache.calc_exploration_score(
-            parent_visits,
-            mcts_config,
-            G::previous_player(&self.state),
-        )
+        self.uct_cache
+            .calc_exploration_score(parent_visits, mcts_config)
     }
     fn update_stats(&mut self, result: f32) {
         self.uct_cache.update_stats(result);
@@ -1172,7 +1163,7 @@ impl<G, UCT, Config> UCTCache<G, UCT, Config> for ExploitationOnlyWithScoreCache
 where
     G: MCTSGame,
     UCT: UCTPolicy<G, Config>,
-    Config: MCTSConfig<G::Player>,
+    Config: MCTSConfig,
 {
     fn calc_exploitation_score(&self) -> f32 {
         self.exploitation_score
@@ -1199,17 +1190,12 @@ impl<G, UCT, Config> UCTCache<G, UCT, Config> for ExplorationOnlyWithScoreCache
 where
     G: MCTSGame,
     UCT: UCTPolicy<G, Config>,
-    Config: MCTSConfig<G::Player>,
+    Config: MCTSConfig,
 {
-    fn calc_exploration_score(
-        &mut self,
-        parent_visits: usize,
-        mcts_config: &Config,
-        acting_player: G::Player,
-    ) -> f32 {
+    fn calc_exploration_score(&mut self, parent_visits: usize, mcts_config: &Config) -> f32 {
         if self.parent_visits != parent_visits {
             self.exploration_score =
-                UCT::exploration_score(self.visits, parent_visits, mcts_config, acting_player);
+                UCT::exploration_score(self.visits, parent_visits, mcts_config);
             self.parent_visits = parent_visits;
         }
         self.exploration_score
@@ -1226,7 +1212,7 @@ struct PlainMCTS<G, H, MC, UP, EP, SP, SS, MP, SO>
 where
     G: MCTSGame,
     H: Heuristic<G, SS>,
-    MC: MCTSConfig<G::Player>,
+    MC: MCTSConfig,
     UP: UCTPolicy<G, MC>,
     EP: ExpansionPolicy<G, SS, H, MC>,
     SP: SimulationPolicy<G, SS, H, MC>,
@@ -1242,7 +1228,7 @@ impl<G, H, MC, UP, EP, SP, SS, MP, SO> PlainMCTS<G, H, MC, UP, EP, SP, SS, MP, S
 where
     G: MCTSGame,
     H: Heuristic<G, SS>,
-    MC: MCTSConfig<G::Player>,
+    MC: MCTSConfig,
     UP: UCTPolicy<G, MC>,
     EP: ExpansionPolicy<G, SS, H, MC>,
     SP: SimulationPolicy<G, SS, H, MC>,
@@ -1263,7 +1249,7 @@ impl<G, H, MC, UP, EP, SP, SS, MP, SO> MCTSAlgo<G, H>
 where
     G: MCTSGame,
     H: Heuristic<G, SS>,
-    MC: MCTSConfig<G::Player>,
+    MC: MCTSConfig,
     UP: UCTPolicy<G, MC>,
     EP: ExpansionPolicy<G, SS, H, MC>,
     SP: SimulationPolicy<G, SS, H, MC>,
@@ -1790,9 +1776,8 @@ where
         {
             let node_uct = child.calc_exploitation_score()
                 + child.calc_exploration_score(parent_visits, mcts_config);
-            let acting_player = G::previous_player(child.get_state());
             let edge_uct = edge_to_child.calc_exploitation_score()
-                + edge_to_child.calc_exploration_score(parent_visits, mcts_config, acting_player);
+                + edge_to_child.calc_exploration_score(parent_visits, mcts_config);
             let uct = node_uct + edge_uct;
             if uct > best_uct {
                 best_uct = uct;
@@ -1938,7 +1923,7 @@ where
         }
     }
 }
-trait MCTSConfig<Player: GamePlayer>: Clone + Sync + Send {
+trait MCTSConfig: Clone + Sync + Send {
     fn exploration_constant(&self) -> f32 {
         1.4
     }
@@ -1955,7 +1940,7 @@ trait SimulationScore<G: MCTSGame>:
     fn get_player_score(&self, player: G::Player) -> f32;
 }
 trait MCTSAlgo<G: MCTSGame, H: Heuristic<G, Self::Score>>: Sized + Clone + Sync + Send {
-    type Config: MCTSConfig<G::Player>;
+    type Config: MCTSConfig;
     type UCT: UCTPolicy<G, Self::Config>;
     type Expansion: ExpansionPolicy<G, Self::Score, H, Self::Config>;
     type Simulation: SimulationPolicy<G, Self::Score, H, Self::Config>;
@@ -1976,19 +1961,14 @@ trait MCTSAlgo<G: MCTSGame, H: Heuristic<G, Self::Score>>: Sized + Clone + Sync 
     fn select_move<'a>(&'a self, tree: &'a mut impl MCTSTree<G, H, Self>) -> (&'a G::Move, f32);
 }
 use rand::prelude::IteratorRandom;
-trait UCTPolicy<G: MCTSGame, Config: MCTSConfig<G::Player>>: Clone + Sync + Send {
+trait UCTPolicy<G: MCTSGame, Config: MCTSConfig>: Clone + Sync + Send {
     fn exploitation_score(accumulated_value: f32, visits: usize) -> f32 {
         if visits == 0 {
             return 0.0;
         }
         accumulated_value / visits as f32
     }
-    fn exploration_score(
-        visits: usize,
-        parent_visits: usize,
-        mcts_config: &Config,
-        _acting_player: G::Player,
-    ) -> f32 {
+    fn exploration_score(visits: usize, parent_visits: usize, mcts_config: &Config) -> f32 {
         if visits == 0 {
             return f32::INFINITY;
         }
@@ -2001,12 +1981,8 @@ enum MCTSObject<G: MCTSGame> {
     State(G::Move, G::State),
     None,
 }
-trait ExpansionPolicy<
-    G: MCTSGame,
-    S: SimulationScore<G>,
-    H: Heuristic<G, S>,
-    Config: MCTSConfig<G::Player>,
->: Clone + Sync + Send + Default
+trait ExpansionPolicy<G: MCTSGame, S: SimulationScore<G>, H: Heuristic<G, S>, Config: MCTSConfig>:
+    Clone + Sync + Send + Default
 {
     fn should_expand(
         &self,
@@ -2030,12 +2006,8 @@ trait ExpansionPolicy<
     ) -> MCTSObject<G>;
     fn is_fully_expanded(&self) -> bool;
 }
-trait SimulationPolicy<
-    G: MCTSGame,
-    S: SimulationScore<G>,
-    H: Heuristic<G, S>,
-    Config: MCTSConfig<G::Player>,
->: Clone + Sync + Send
+trait SimulationPolicy<G: MCTSGame, S: SimulationScore<G>, H: Heuristic<G, S>, Config: MCTSConfig>:
+    Clone + Sync + Send
 {
     fn should_cutoff(
         _current_turn: usize,
@@ -2208,12 +2180,7 @@ where
     fn new(mv: G::Move) -> Self;
     fn get_move(&self) -> &G::Move;
     fn calc_exploitation_score(&self) -> f32;
-    fn calc_exploration_score(
-        &mut self,
-        parent_visits: usize,
-        mcts_config: &A::Config,
-        acting_player: G::Player,
-    ) -> f32;
+    fn calc_exploration_score(&mut self, parent_visits: usize, mcts_config: &A::Config) -> f32;
     fn update_stats(&mut self, result: f32);
     fn get_visits(&self) -> Option<usize>;
     fn get_accumulated_value(&self) -> Option<f32>;
@@ -2258,18 +2225,13 @@ trait UCTCache<G, UCT, Config>: Clone + Sync + Send + Default
 where
     G: MCTSGame,
     UCT: UCTPolicy<G, Config>,
-    Config: MCTSConfig<G::Player>,
+    Config: MCTSConfig,
 {
     fn update_stats(&mut self, _result: f32) {}
     fn calc_exploitation_score(&self) -> f32 {
         0.0
     }
-    fn calc_exploration_score(
-        &mut self,
-        _parent_visits: usize,
-        _mcts_config: &Config,
-        _acting_player: G::Player,
-    ) -> f32 {
+    fn calc_exploration_score(&mut self, _parent_visits: usize, _mcts_config: &Config) -> f32 {
         0.0
     }
     fn get_visits(&self) -> Option<usize> {

@@ -101,10 +101,9 @@ impl TronState {
             outcome,
             flood_region: Four::init(BitMap::new(), num_players),
             flood_moves: Four::init(0, num_players),
-            flood_score: TronScore {
-                score: Four::init(0.0, num_players),
-            },
+            flood_score: TronScore::new(num_players),
         };
+        // ToDo: Do I need to update flood state at this point? I do not think so!
         out.update_flood_state();
         out
     }
@@ -115,13 +114,15 @@ impl TronState {
 
         let mut player = self.current_player.next_player(self.player_list);
         loop {
-            if BitMap::is_valid_point(heads[player.0]) {
+            if heads[player.0].x == 0 {
+                // invalid
+                self.outcome.set_rank(player.0);
+                self.set_player_dead(player);
+            } else {
+                // valid
                 self.heads[player.0] = heads[player.0];
                 self.free.unset_bit(heads[player.0]);
                 self.tracks[player.0].set_bit(heads[player.0]);
-            } else {
-                self.outcome.set_rank(player.0);
-                self.set_player_dead(player);
             }
 
             if player == self.current_player {
@@ -161,6 +162,7 @@ impl TronState {
             BitMap::new()
         };
         let mut front: Four<BitMap> = Four::init(BitMap::new(), player_list.len());
+        let mut active: Four<u32> = Four::init(0, player_list.len());
         for (index, head) in self
             .heads
             .iter()
@@ -169,6 +171,7 @@ impl TronState {
             .filter_map(|(i, (h, p))| p.then_some((i, *h)))
         {
             front[index].set_bit(head);
+            active[index] = 1 << head.y;
         }
         let mut owned: Four<BitMap> = Four::init(BitMap::new(), player_list.len());
         let mut assigned = BitMap::new();
@@ -178,31 +181,40 @@ impl TronState {
                 player = player.next_player(player_list);
                 continue;
             }
-            let mut neighbors = BitMap::new();
-            let mut new = BitMap::new();
-            for row in 0..ROWS {
-                if row == 0 {
-                    neighbors.map[row] = (front[player.0].map[row] << 1)
-                        | (front[player.0].map[row] >> 1)
-                        | front[player.0].map[row + 1];
-                } else if row == ROWS - 1 {
-                    neighbors.map[row] = (front[player.0].map[row] << 1)
-                        | (front[player.0].map[row] >> 1)
-                        | front[player.0].map[row - 1];
-                } else {
-                    neighbors.map[row] = (front[player.0].map[row] << 1)
-                        | (front[player.0].map[row] >> 1)
-                        | front[player.0].map[row + 1]
-                        | front[player.0].map[row - 1];
-                }
-                new.map[row] = neighbors.map[row] & self.free.map[row] & !assigned.map[row];
-                if new.map[row] & conflict.map[row] > 1 {
+
+            let a = active[player.0];
+            let row_mask = (a | a << 1 | a >> 1) & ACTIVE_ROWS_MASK;
+
+            // 1.) create new front
+            let mut new = [0; EROWS];
+            let mut rm = row_mask;
+            while rm != 0 {
+                let row = rm.trailing_zeros() as usize;
+                rm &= rm - 1;
+                let neighbors = (front[player.0].map[row] << 1)
+                    | (front[player.0].map[row] >> 1)
+                    | front[player.0].map[row + 1]
+                    | front[player.0].map[row - 1];
+                new[row] = neighbors & self.free.map[row] & !assigned.map[row];
+                if new[row] & conflict.map[row] > 1 {
                     return None;
                 }
             }
-            front[player.0] = new;
-            owned[player.0] |= new;
-            assigned |= new;
+
+            // 2.) apply new
+            let mut new_active = 0;
+            let mut rm = row_mask;
+            while rm != 0 {
+                let row = rm.trailing_zeros() as usize;
+                rm &= rm - 1;
+                front[player.0].map[row] = new[row];
+                owned[player.0].map[row] |= new[row];
+                assigned.map[row] |= new[row];
+                if new[row] != 0 {
+                    new_active |= 1 << row;
+                }
+            }
+            active[player.0] = new_active;
             if single_player.is_none() {
                 player = player.next_player(player_list);
             }
@@ -306,5 +318,124 @@ impl MCTSGame for TronGame {
 
     fn previous_player(state: &Self::State) -> Self::Player {
         state.previous_player
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::{Rng, prelude::SliceRandom, rng};
+
+    impl TronState {
+        fn old_flood_fill(
+            &self,
+            single_player: Option<TronPlayer>,
+            conflict: Option<BitMap>,
+        ) -> Option<Four<BitMap>> {
+            let (player_list, mut player) = if let Some(sp) = single_player {
+                // single_player mut be living player in player_list
+                assert!(self.player_list[sp.0]);
+                let mut pl: Four<bool> = Four::init(false, self.player_list.len());
+                pl[sp.0] = true;
+                (pl, sp)
+            } else {
+                (self.player_list, self.current_player)
+            };
+            let conflict = if let Some(c) = conflict {
+                c
+            } else {
+                BitMap::new()
+            };
+            let mut front: Four<BitMap> = Four::init(BitMap::new(), player_list.len());
+            for (index, head) in self
+                .heads
+                .iter()
+                .zip(player_list.iter())
+                .enumerate()
+                .filter_map(|(i, (h, p))| p.then_some((i, *h)))
+            {
+                front[index].set_bit(head);
+            }
+            let mut owned: Four<BitMap> = Four::init(BitMap::new(), player_list.len());
+            let mut assigned = BitMap::new();
+
+            while front.iter().any(|f| !f.is_all_zero()) {
+                if front[player.0].is_all_zero() {
+                    player = player.next_player(player_list);
+                    continue;
+                }
+                let mut neighbors = BitMap::new();
+                let mut new = BitMap::new();
+                for row in 1..=ROWS {
+                    // because of buffer rows and columns we have to make 2 small changes to original code
+                    // original started at index 0: if row == 0 { 
+                    if row == 1 {
+                        neighbors.map[row] = (front[player.0].map[row] << 1)
+                            | (front[player.0].map[row] >> 1)
+                            | front[player.0].map[row + 1];
+                    // and ended at ROWS - 1: } else if row == ROWS - 1 {
+                    } else if row == ROWS {
+                        neighbors.map[row] = (front[player.0].map[row] << 1)
+                            | (front[player.0].map[row] >> 1)
+                            | front[player.0].map[row - 1];
+                    } else {
+                        neighbors.map[row] = (front[player.0].map[row] << 1)
+                            | (front[player.0].map[row] >> 1)
+                            | front[player.0].map[row + 1]
+                            | front[player.0].map[row - 1];
+                    }
+                    new.map[row] = neighbors.map[row] & self.free.map[row] & !assigned.map[row];
+                    if new.map[row] & conflict.map[row] > 1 {
+                        return None;
+                    }
+                }
+                front[player.0] = new;
+                owned[player.0] |= new;
+                assigned |= new;
+                if single_player.is_none() {
+                    player = player.next_player(player_list);
+                }
+            }
+            Some(owned)
+        }
+    }
+
+    #[test]
+    fn compare_flood_fill() {
+        for run in 0..100 {
+            // setup random game state
+            let mut rng = rng();
+            let num_players = rng.random_range(2..=4);
+            let my_index = rng.random_range(0..num_players);
+
+            let mut positions: Vec<Point> = (1..=ROWS as i64)
+                .flat_map(|y| (1..=30 as i64).map(move |x| (x, y).into()))
+                .collect();
+            positions.shuffle(&mut rng);
+
+            let mut tails: Four<Point> = Four::init((0, 0).into(), num_players);
+            let mut heads: Four<Point> = Four::init((0, 0).into(), num_players);
+
+            for i in 0..num_players {
+                tails[i] = positions[2 * i];
+                let offset = if i < my_index {
+                    if positions[2 * i].x > 1 {
+                        (-1, 0)
+                    } else {
+                        (1, 0)
+                    }
+                } else {
+                    (0, 0)
+                };
+                heads[i] = positions[2 * i].add(offset);
+            }
+
+            let state = TronState::new(num_players, my_index, tails, heads);
+            assert_eq!(
+                state.flood_fill(None, None),
+                state.old_flood_fill(None, None),
+                "run {run} failed"
+            );
+        }
     }
 }

@@ -8,6 +8,14 @@ pub struct TronScore {
     pub score: Four<f32>,
 }
 
+impl TronScore {
+    pub fn new(num_players: usize) -> Self {
+        Self {
+            score: Four::init(0.0, num_players),
+        }
+    }
+}
+
 impl From<TronOutcome> for TronScore {
     fn from(value: TronOutcome) -> Self {
         let mut score: Four<f32> = Four::init(0.0, value.ranking.len());
