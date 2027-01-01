@@ -68,18 +68,22 @@ fn main() {
     let mut time_out = time_out_first_turn;
     let mut instant_input_received = Instant::now();
     let mut input_received = false;
+    let mut duration_other_players = Duration::default();
     let mut number_of_iterations = 0;
     loop {
         match rx.recv_timeout(time_out_rec_input) {
             Ok((num_players, my_index, tails, heads, iir)) => {
+                let time_elapsed = start.elapsed();
                 if first_turn {
                     assert_eq!(
                         turn_counter, 0,
                         "Should have reset first_turn flag before receiving second input."
                     );
+                    eprintln!("time of initial input: {:?}", time_elapsed);
                     game_data = TronState::new(num_players, my_index, tails, heads);
                     mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 4);
                 } else {
+                    duration_other_players = time_elapsed;
                     turn_counter += 1;
                     game_data.update_state_from_input(my_index, heads);
                     if !mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 4) {
@@ -120,14 +124,26 @@ fn main() {
                             _ => panic!("unexpected move"),
                         }
                     );
+                    let my_time = instant_input_received.elapsed();
                     assert!(mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 1));
                     let prune_pred = |total_size: usize, size_from_root: usize| -> bool {
-                        total_size - size_from_root > size_from_root
+                        total_size / 10 < total_size - size_from_root
                     };
+                    let prune_start = Instant::now();
                     mcts_tron_tree.prune_to_root_if(prune_pred);
+                    let prune_time = prune_start.elapsed();
                     eprintln!(
-                        "Iterations of turn {}: {}",
-                        turn_counter, number_of_iterations
+                        "Iterations of turn {}: {}\n\
+                        time of other players: {:?}\n\
+                        time from my perspective: {:?}\n\
+                        time for pruning: {:?}\n\
+                        total time of iterations: {:?}",
+                        turn_counter,
+                        number_of_iterations,
+                        duration_other_players,
+                        my_time,
+                        prune_time,
+                        start.elapsed(),
                     );
                     number_of_iterations = 0;
                     time_out = time_out_successive_turns;
@@ -969,6 +985,7 @@ impl HeuristicConfig for BaseHeuristicConfig {
     }
 }
 use std::collections::HashMap;
+use std::ops::SubAssign;
 #[derive(Clone)]
 struct TranspositionHashMap<State, ID>
 where
@@ -980,7 +997,7 @@ where
 impl<State, ID> TranspositionTable<State, ID> for TranspositionHashMap<State, ID>
 where
     State: Eq + std::hash::Hash + Clone + Sync + Send,
-    ID: Clone + Sync + Send,
+    ID: Copy + Clone + Sync + Send + PartialOrd + SubAssign,
 {
     fn new(expected_num_nodes: usize) -> Self {
         Self {
@@ -992,6 +1009,18 @@ where
     }
     fn insert(&mut self, state: State, value: ID) {
         assert!(self.table.insert(state, value).is_none());
+    }
+    fn update_ids(&mut self, min_id: ID) {
+        self.table
+            .extract_if(|_k, v| {
+                if *v >= min_id {
+                    *v -= min_id;
+                    false
+                } else {
+                    true
+                }
+            })
+            .count();
     }
     fn clear(&mut self) {
         self.table.clear();
@@ -1905,12 +1934,8 @@ where
                 *child_id -= min_id;
             }
         }
+        self.transposition_table.update_ids(min_id);
         self.set_root(0);
-        self.transposition_table.clear();
-        let (tt, nodes) = (&mut self.transposition_table, &self.nodes);
-        for (id, node) in nodes.iter().enumerate() {
-            tt.insert(node.get_state().clone(), id);
-        }
     }
     fn prune_to_root_if<F>(&mut self, pred: F)
     where
@@ -2101,16 +2126,18 @@ trait TranspositionTable<State, ID>: Clone + Sync + Send {
         None
     }
     fn insert(&mut self, _state: State, _value: ID) {}
+    fn update_ids(&mut self, _min_id: ID) {}
     fn clear(&mut self) {}
 }
+use std::fmt::Debug;
 trait MCTSTree<G, H, A>
 where
     G: MCTSGame,
     H: Heuristic<G, A::Score>,
     A: MCTSAlgo<G, H>,
 {
-    type NodeID: Copy + Eq + std::fmt::Debug;
-    type PathNode: Copy + Eq + std::fmt::Debug;
+    type NodeID: Clone + Copy + Eq + Debug;
+    type PathNode: Clone + Copy + Eq + Debug;
     fn root_id(&self) -> Option<Self::NodeID>;
     fn init_root(&mut self, state: G::State) -> Self::NodeID;
     fn set_root(&mut self, new_root_id: Self::NodeID);

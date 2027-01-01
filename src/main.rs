@@ -87,24 +87,26 @@ fn main() {
     let mut time_out = time_out_first_turn;
     let mut instant_input_received = Instant::now();
     let mut input_received = false;
+    let mut duration_other_players = Duration::default();
     let mut number_of_iterations = 0;
 
     loop {
         match rx.recv_timeout(time_out_rec_input) {
             Ok((num_players, my_index, tails, heads, iir)) => {
                 // codingame input received: opponent move or initial input
-                //let time_elapsed = start.elapsed();
+                let time_elapsed = start.elapsed();
                 if first_turn {
                     assert_eq!(
                         turn_counter, 0,
                         "Should have reset first_turn flag before receiving second input."
                     );
-                    //eprintln!("time of initial input: {:?}", time_elapsed);
+                    eprintln!("time of initial input: {:?}", time_elapsed);
                     game_data = TronState::new(num_players, my_index, tails, heads);
                     mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 4);
                 } else {
                     // successive turn
                     //eprintln!("time elapsed other players: {:?}", time_elapsed);
+                    duration_other_players = time_elapsed;
                     turn_counter += 1;
                     game_data.update_state_from_input(my_index, heads);
                     // set root to opponent move
@@ -153,15 +155,28 @@ fn main() {
                             _ => panic!("unexpected move"),
                         }
                     );
+                    let my_time = instant_input_received.elapsed();
                     // set root to my move; we expect to always find root, since we selected move from existing nodes
                     assert!(mcts_tron.set_root(&game_data, &mut mcts_tron_tree, 1));
                     let prune_pred = |total_size: usize, size_from_root: usize| -> bool {
-                        total_size - size_from_root > size_from_root
+                        //total_size - size_from_root > size_from_root
+                        total_size - size_from_root > total_size / 10
                     };
+                    let prune_start = Instant::now();
                     mcts_tron_tree.prune_to_root_if(prune_pred);
+                    let prune_time = prune_start.elapsed();
                     eprintln!(
-                        "Iterations of turn {}: {}",
-                        turn_counter, number_of_iterations
+                        "Iterations of turn {}: {}\n\
+                        time of other players: {:?}\n\
+                        time from my perspective: {:?}\n\
+                        time for pruning: {:?}\n\
+                        total time of iterations: {:?}",
+                        turn_counter,
+                        number_of_iterations,
+                        duration_other_players,
+                        my_time,
+                        prune_time,
+                        start.elapsed(),
                     );
                     /*eprintln!(
                         "time from my perspective: {:?}\n\

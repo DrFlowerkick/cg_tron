@@ -368,7 +368,7 @@ mod tests {
                 let mut new = BitMap::new();
                 for row in 1..=ROWS {
                     // because of buffer rows and columns we have to make 2 small changes to original code
-                    // original started at index 0: if row == 0 { 
+                    // original started at index 0: if row == 0 {
                     if row == 1 {
                         neighbors.map[row] = (front[player.0].map[row] << 1)
                             | (front[player.0].map[row] >> 1)

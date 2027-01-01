@@ -51,10 +51,16 @@
 [impl_items]
 include = [
     "add@impl Point",
+    "allowed_children@impl<G,S,H,Config> HeuristicProgressiveWidening<G,S,H,Config> whereG:MCTSGame,S:SimulationScore<G>,H:Heuristic<G,S>,Config:MCTSConfig,",
     "approximate_moves",
     "count_ones@impl BitMap",
+    "get_mut_parent_and_mut_children",
+    "get_parent_accumulated_value",
     "get_parent_id",
+    "get_parent_visits",
     "get_win_probability",
+    "inner_link_child",
+    "inner_update_solver",
     "into_iter@impl<G,H,A,T> BfsWalker<G,H,A,T> whereG:MCTSGame,H:Heuristic<G,A::Score>,A:MCTSAlgo<G,H>,T:MCTSTree<G,H,A>,T::NodeID:std::hash::Hash,",
     "is_all_zero",
     "is_free",
@@ -72,6 +78,7 @@ include = [
     "set_bit",
     "set_player_dead",
     "set_rank",
+    "threshold",
     "update_state_from_input"
 ]
 exclude = [
@@ -120,7 +127,7 @@ include = [
     "impl<G> SelectMovePolicy<G> for MostVisitedAndMaxMean whereG:MCTSGame,",
     "impl<G> SimulationScore<G> for TronScore whereG:MCTSGame<Player=TronPlayer,Outcome=TronOutcome>,",
     "impl<G> SolverPolicy<G> for NoSolver whereG:MCTSGame,",
-    "impl<State,ID> TranspositionTable<State,ID> for TranspositionHashMap<State,ID> whereState:Eq+std::hash::Hash+Clone+Sync+Send,ID:Clone+Sync+Send,",
+    "impl<State,ID> TranspositionTable<State,ID> for TranspositionHashMap<State,ID> whereState:Eq+std::hash::Hash+Clone+Sync+Send,ID:Copy+Clone+Sync+Send+PartialOrd+SubAssign,",
     "impl<T:Copy+Clone+Default,constN:usize> Default for MyArray<T,N>",
     "impl<T:Copy+Clone+Default,constN:usize> FromIterator<T> for MyArray<T,N>",
     "impl<T:Copy+Clone+Default,constN:usize> Index<usize> for MyArray<T,N>",
